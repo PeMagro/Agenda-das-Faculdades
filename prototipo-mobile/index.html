@@ -1,0 +1,475 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agenda das Faculdades · protótipo iPhone</title>
+<style>
+  :root {
+    --fundo-pagina: #e9ebf1;
+    --fundo: #f2f2f7; --superficie: #ffffff; --superficie-2: #f7f7fa;
+    --texto: #1c1c1e; --texto-2: #5c5f6a; --texto-3: #9a9da8; --borda: #e4e5ea;
+    --acento: #2563eb; --perigo: #e5484d; --ok: #12a26b;
+    --tarefa: #2563eb; --trabalho: #7c3aed; --prova: #dc2626; --lembrete: #0d9488; --projeto: #ea580c; --avulsa: #64748b;
+    --sombra: 0 1px 2px rgba(0,0,0,.05), 0 6px 18px rgba(0,0,0,.06);
+  }
+  body[data-tema="escuro"] {
+    --fundo-pagina: #0b0d12;
+    --fundo: #000000; --superficie: #1c1c1e; --superficie-2: #2c2c2e;
+    --texto: #f2f2f7; --texto-2: #b4b6bf; --texto-3: #7d808b; --borda: #2f3036;
+    --acento: #5b8cff; --perigo: #ff6369; --ok: #3ccb8f;
+    --sombra: none;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--fundo-pagina); font-family: -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif; color: var(--texto); transition: background .2s; }
+  .pagina-topo { max-width: 1500px; margin: 0 auto; padding: 36px 32px 8px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+  .pagina-topo h1 { margin: 0; font-size: 26px; }
+  .pagina-topo p { margin: 6px 0 0; color: var(--texto-2); max-width: 720px; line-height: 1.5; }
+  .alternar { border: 1px solid var(--borda); background: var(--superficie); color: var(--texto); padding: 8px 14px; border-radius: 999px; font: inherit; font-size: 14px; cursor: pointer; }
+
+  .vitrine { max-width: 1500px; margin: 0 auto; padding: 24px 32px; display: flex; flex-wrap: wrap; gap: 40px 34px; justify-content: center; }
+  .tela-legenda { text-align: center; margin-top: 14px; font-size: 14px; font-weight: 600; color: var(--texto-2); }
+  .tela-legenda span { display: block; font-weight: 400; font-size: 12.5px; color: var(--texto-3); margin-top: 3px; max-width: 360px; }
+
+  /* ----- iPhone 13 Pro (390 × 844 pt) ----- */
+  .iphone { width: 390px; height: 844px; border-radius: 54px; padding: 0; position: relative; background: var(--fundo); overflow: hidden;
+            box-shadow: 0 0 0 11px #1b1c20, 0 0 0 13px #3a3c43, 0 30px 60px rgba(0,0,0,.25); }
+  .notch { position: absolute; top: 0; left: 50%; transform: translateX(-50%); width: 162px; height: 32px; background: #000; border-radius: 0 0 20px 20px; z-index: 30; }
+  .status { position: absolute; top: 0; left: 0; right: 0; height: 47px; display: flex; justify-content: space-between; align-items: center; padding: 6px 30px 0 38px; font-size: 15px; font-weight: 600; z-index: 20; }
+  .status i { font-style: normal; font-size: 12px; letter-spacing: 1px; }
+  .home-ind { position: absolute; bottom: 8px; left: 50%; transform: translateX(-50%); width: 134px; height: 5px; border-radius: 3px; background: var(--texto); opacity: .85; z-index: 40; }
+  .tela { position: absolute; inset: 47px 0 0; display: flex; flex-direction: column; }
+  .rolagem { flex: 1; overflow: hidden; padding: 6px 18px 110px; }
+
+  h2.titulo { font-size: 32px; font-weight: 800; letter-spacing: -.5px; margin: 8px 0 2px; }
+  .sub { color: var(--texto-2); font-size: 14px; margin: 0 0 14px; }
+  .barra-topo { display: flex; justify-content: space-between; align-items: center; height: 40px; color: var(--acento); font-size: 16px; }
+  .barra-topo b { color: var(--texto); font-size: 16px; }
+
+  .chips { display: flex; gap: 8px; margin-bottom: 18px; overflow: hidden; }
+  .chip { padding: 6px 12px; border-radius: 999px; background: var(--superficie); font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: var(--sombra); }
+  .chip.vermelho { color: var(--perigo); }
+  .chip.ativo { background: var(--texto); color: var(--fundo); }
+
+  .secao-cab { display: flex; justify-content: space-between; align-items: baseline; margin: 6px 2px 6px; }
+  .secao-cab h3 { margin: 0; font-size: 17px; font-weight: 700; }
+  .secao-cab h3 small { font-size: 13px; font-weight: 500; color: var(--texto-3); margin-left: 6px; }
+  .secao-cab a { font-size: 14px; font-weight: 600; color: var(--perigo); }
+  .secao-cab.vermelho h3 { color: var(--perigo); }
+
+  .grupo { background: var(--superficie); border-radius: 14px; overflow: hidden; margin-bottom: 18px; box-shadow: var(--sombra); }
+  .linha { display: grid; grid-template-columns: 24px 1fr auto; gap: 12px; align-items: start; padding: 11px 14px; border-bottom: 1px solid var(--borda); }
+  .linha:last-child { border-bottom: none; }
+  .circulo { width: 22px; height: 22px; border-radius: 50%; border: 2px solid var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); margin-top: 1px; }
+  .circulo.feito { background: var(--c); position: relative; }
+  .circulo.feito::after { content: ""; position: absolute; left: 6px; top: 2px; width: 5px; height: 10px; border: solid #fff; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  .l-titulo { font-size: 15.5px; line-height: 1.3; }
+  .l-meta { font-size: 12.5px; color: var(--texto-3); margin-top: 3px; display: flex; gap: 8px; flex-wrap: wrap; }
+  .l-meta .tipo { color: var(--c); font-weight: 600; }
+  .l-meta .atraso { color: var(--perigo); font-weight: 600; }
+  .l-onde { font-size: 12px; color: var(--texto-2); display: flex; align-items: center; gap: 5px; margin-top: 2px; white-space: nowrap; }
+  .ponto { width: 8px; height: 8px; border-radius: 50%; background: var(--p, var(--texto-3)); display: inline-block; }
+  .adicionar { padding: 11px 14px; color: var(--acento); font-size: 15px; display: flex; gap: 12px; align-items: center; }
+  .adicionar::before { content: "+"; width: 22px; text-align: center; font-size: 22px; line-height: 1; }
+
+  .c-tarefa { --c: var(--tarefa); } .c-trabalho { --c: var(--trabalho); } .c-prova { --c: var(--prova); }
+  .c-lembrete { --c: var(--lembrete); } .c-projeto { --c: var(--projeto); } .c-avulsa { --c: var(--avulsa); }
+
+  .fab { position: absolute; right: 20px; bottom: 104px; width: 58px; height: 58px; border-radius: 50%; background: var(--acento); color: #fff; font-size: 32px; font-weight: 300; display: grid; place-items: center; box-shadow: 0 8px 20px color-mix(in srgb, var(--acento) 40%, transparent); z-index: 15; }
+
+  .abas { position: absolute; left: 0; right: 0; bottom: 0; height: 88px; padding: 8px 10px 0; display: grid; grid-template-columns: repeat(5, 1fr); background: color-mix(in srgb, var(--superficie) 88%, transparent); backdrop-filter: blur(18px); border-top: 1px solid var(--borda); z-index: 14; }
+  .aba { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; font-weight: 500; color: var(--texto-3); }
+  .aba b { font-size: 22px; line-height: 1; filter: grayscale(1); opacity: .6; font-weight: 400; }
+  .aba.ativa { color: var(--acento); }
+  .aba.ativa b { filter: none; opacity: 1; }
+
+  /* agenda */
+  .seg { display: grid; grid-template-columns: 1fr 1fr; background: var(--superficie-2); border-radius: 9px; padding: 2px; margin-bottom: 14px; font-size: 13px; font-weight: 600; text-align: center; }
+  .seg span { padding: 6px; border-radius: 7px; color: var(--texto-2); }
+  .seg span.on { background: var(--superficie); color: var(--texto); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .semana { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; margin-bottom: 16px; text-align: center; }
+  .semana div { padding: 6px 0 8px; border-radius: 12px; font-size: 11px; color: var(--texto-3); }
+  .semana div b { display: block; font-size: 18px; color: var(--texto); margin-top: 3px; font-weight: 600; }
+  .semana div.hoje b { color: var(--perigo); }
+  .semana div.sel { background: var(--acento); color: rgba(255,255,255,.8); }
+  .semana div.sel b { color: #fff; }
+  .semana div i { display: block; width: 5px; height: 5px; border-radius: 50%; background: var(--acento); margin: 4px auto 0; }
+  .semana div.sel i { background: #fff; }
+  .dia-cab { font-size: 13.5px; color: var(--texto-2); margin: 4px 2px 6px; }
+  .dia-cab b { color: var(--texto); }
+
+  /* sheet */
+  .escurecer { position: absolute; inset: 0; background: rgba(0,0,0,.35); z-index: 16; }
+  .sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--superficie); border-radius: 16px 16px 0 0; padding: 8px 18px 40px; z-index: 17; }
+  .pegador { width: 38px; height: 5px; border-radius: 3px; background: var(--borda); margin: 0 auto 12px; }
+  .sheet-topo { display: flex; justify-content: space-between; align-items: center; font-size: 16px; margin-bottom: 12px; }
+  .sheet-topo span { color: var(--acento); }
+  .campo-titulo { font-size: 20px; font-weight: 600; padding: 4px 0 2px; }
+  .campo-desc { font-size: 14.5px; color: var(--texto-3); padding-bottom: 14px; border-bottom: 1px solid var(--borda); margin-bottom: 14px; }
+  .rotulo { font-size: 12.5px; font-weight: 600; color: var(--texto-3); text-transform: uppercase; letter-spacing: .04em; margin: 0 2px 8px; }
+  .vinculos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 2px; background: var(--superficie-2); border-radius: 10px; padding: 2px; margin-bottom: 12px; font-size: 12.5px; font-weight: 600; text-align: center; }
+  .vinculos span { padding: 8px 2px; border-radius: 8px; color: var(--texto-2); }
+  .vinculos span.on { background: var(--superficie); color: var(--texto); box-shadow: 0 1px 3px rgba(0,0,0,.15); }
+  .seletor { display: flex; justify-content: space-between; align-items: center; background: var(--superficie-2); border-radius: 10px; padding: 12px 14px; font-size: 15px; margin-bottom: 12px; }
+  .seletor small { color: var(--texto-3); font-size: 15px; }
+  .tipos { display: flex; gap: 8px; margin-bottom: 14px; }
+  .tipos span { flex: 1; text-align: center; padding: 8px; border-radius: 10px; font-size: 13.5px; font-weight: 600; border: 1.5px solid var(--borda); color: var(--texto-2); }
+  .tipos span.on { border-color: var(--c); color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); }
+  .acoes-data { display: flex; gap: 8px; margin-bottom: 18px; }
+  .acoes-data span { padding: 7px 12px; border-radius: 999px; background: var(--superficie-2); font-size: 13.5px; font-weight: 500; }
+  .acoes-data span.on { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); font-weight: 600; }
+  .botao { background: var(--acento); color: #fff; text-align: center; border-radius: 13px; padding: 14px; font-size: 16px; font-weight: 600; }
+
+  /* notas */
+  .busca { background: var(--superficie-2); border-radius: 10px; padding: 9px 12px; color: var(--texto-3); font-size: 15px; margin-bottom: 14px; }
+  .nota-card { background: var(--superficie); border-radius: 14px; padding: 13px 14px; margin-bottom: 10px; box-shadow: var(--sombra); }
+  .nota-card h4 { margin: 0; font-size: 15.5px; display: flex; justify-content: space-between; }
+  .nota-card p { margin: 4px 0 8px; font-size: 13.5px; color: var(--texto-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nota-card p b { color: var(--texto-3); font-weight: 500; margin-right: 6px; }
+  .etiqueta { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; padding: 3px 8px; border-radius: 999px; background: var(--superficie-2); color: var(--texto-2); }
+
+  .folha h2 { font-size: 26px; margin: 4px 0 4px; }
+  .folha .meta { font-size: 12.5px; color: var(--texto-3); margin-bottom: 14px; }
+  .check { display: flex; gap: 10px; align-items: center; font-size: 16px; padding: 5px 0; }
+  .check i { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--texto-3); }
+  .check.ok { color: var(--texto-3); text-decoration: line-through; }
+  .check.ok i { background: var(--ok); border-color: var(--ok); }
+  .imagem { height: 150px; border-radius: 12px; margin: 12px 0; background: linear-gradient(135deg, #fde68a, #f97316 60%, #be123c); position: relative; overflow: hidden; }
+  .imagem::after { content: "📷 foto colada na nota"; position: absolute; left: 10px; bottom: 8px; font-size: 12px; color: #fff; background: rgba(0,0,0,.35); padding: 3px 8px; border-radius: 6px; }
+  .tarefas-nota { background: var(--superficie); border-radius: 12px; padding: 4px 0; box-shadow: var(--sombra); margin-top: 8px; }
+  .tarefas-nota h5 { margin: 8px 14px 2px; font-size: 13px; color: var(--texto-2); }
+  .barra-formato { position: absolute; left: 0; right: 0; bottom: 0; height: 84px; padding: 10px 22px 0; display: flex; justify-content: space-between; background: var(--superficie); border-top: 1px solid var(--borda); font-size: 20px; color: var(--acento); z-index: 14; }
+  .barra-formato span:last-child { font-size: 14px; font-weight: 700; background: var(--acento); color: #fff; padding: 6px 12px; border-radius: 999px; height: fit-content; }
+
+  /* projetos */
+  .projeto { background: var(--superficie); border-radius: 14px; padding: 14px; margin-bottom: 14px; box-shadow: var(--sombra); }
+  .projeto h4 { margin: 0 0 10px; font-size: 17px; display: flex; align-items: center; gap: 8px; }
+  .projeto h4 small { margin-left: auto; font-size: 11.5px; font-weight: 600; color: var(--ok); background: color-mix(in srgb, var(--ok) 12%, transparent); padding: 3px 8px; border-radius: 999px; }
+  .rice { padding: 10px 0; border-top: 1px solid var(--borda); }
+  .rice-topo { display: flex; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+  .rice-tipo { font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 5px; background: var(--superficie-2); color: var(--texto-2); }
+  .status { position: static; }
+  .pill { margin-left: auto; font-size: 11.5px; font-weight: 600; padding: 3px 8px; border-radius: 999px; color: var(--s); background: color-mix(in srgb, var(--s) 13%, transparent); }
+  .rice-info { display: flex; justify-content: space-between; font-size: 12.5px; color: var(--texto-3); margin-top: 6px; }
+  .barra { height: 5px; border-radius: 3px; background: var(--superficie-2); margin-top: 7px; overflow: hidden; }
+  .barra i { display: block; height: 100%; background: var(--projeto); border-radius: 3px; }
+
+  /* ajustes */
+  .conta { display: flex; gap: 12px; align-items: center; background: var(--superficie); border-radius: 14px; padding: 14px; margin-bottom: 18px; box-shadow: var(--sombra); }
+  .avatar { width: 50px; height: 50px; border-radius: 50%; background: linear-gradient(135deg, var(--acento), #7c3aed); color: #fff; font-weight: 700; font-size: 19px; display: grid; place-items: center; }
+  .conta b { display: block; font-size: 16px; }
+  .conta small { color: var(--texto-3); font-size: 13px; }
+  .item-ajuste { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; font-size: 15px; border-bottom: 1px solid var(--borda); }
+  .item-ajuste:last-child { border-bottom: none; }
+  .item-ajuste small { color: var(--texto-3); font-size: 14px; }
+  .item-ajuste .verde { color: var(--ok); font-weight: 600; font-size: 14px; }
+  .item-ajuste.vermelho { color: var(--perigo); }
+  .nota-rodape { font-size: 12.5px; color: var(--texto-3); margin: -10px 4px 16px; line-height: 1.4; }
+
+  /* login */
+  .login { padding: 70px 28px 0; text-align: center; }
+  .logo { width: 84px; height: 84px; border-radius: 22px; margin: 0 auto 18px; background: linear-gradient(140deg, #2563eb, #7c3aed); display: grid; place-items: center; font-size: 42px; box-shadow: 0 12px 30px rgba(37,99,235,.35); }
+  .login h2 { margin: 0; font-size: 26px; }
+  .login p { color: var(--texto-2); font-size: 14.5px; margin: 8px 0 30px; }
+  .entrada { background: var(--superficie); border-radius: 12px; padding: 14px; text-align: left; font-size: 16px; color: var(--texto-3); margin-bottom: 10px; box-shadow: var(--sombra); }
+  .login .botao { margin-top: 12px; }
+  .login .link { margin-top: 18px; color: var(--acento); font-size: 14.5px; }
+  .login .rodape { position: absolute; bottom: 44px; left: 28px; right: 28px; font-size: 12px; color: var(--texto-3); line-height: 1.5; }
+
+  /* arquitetura */
+  .arquitetura { max-width: 1180px; margin: 30px auto 60px; padding: 30px 34px; background: var(--superficie); border-radius: 20px; box-shadow: var(--sombra); }
+  .arquitetura h2 { margin: 0 0 6px; font-size: 22px; }
+  .arquitetura > p { margin: 0 0 24px; color: var(--texto-2); }
+  .fluxo { display: grid; grid-template-columns: 1fr 70px 1.2fr 70px 1fr; align-items: center; margin-bottom: 26px; }
+  .caixa { border: 1.5px solid var(--borda); border-radius: 16px; padding: 18px; text-align: center; background: var(--fundo); }
+  .caixa .ic { font-size: 34px; }
+  .caixa b { display: block; margin: 6px 0 4px; font-size: 16px; }
+  .caixa span { font-size: 13px; color: var(--texto-2); line-height: 1.45; }
+  .caixa.nuvem { border-color: var(--acento); background: color-mix(in srgb, var(--acento) 6%, var(--fundo)); }
+  .seta { text-align: center; font-size: 26px; color: var(--acento); }
+  .seta small { display: block; font-size: 11px; color: var(--texto-3); }
+  .colunas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+  .colunas h3 { margin: 0 0 8px; font-size: 15px; }
+  .colunas ul { margin: 0; padding-left: 18px; color: var(--texto-2); font-size: 14px; line-height: 1.55; }
+  .colunas li { margin-bottom: 4px; }
+</style>
+</head>
+<body>
+  <header class="pagina-topo">
+    <div>
+      <h1>📱 Agenda das Faculdades no iPhone — protótipo</h1>
+      <p>Telas no tamanho real do iPhone 13 Pro (390 × 844). Os dados são de exemplo. O app do celular e o do computador usam a mesma conta e mostram as mesmas tarefas, notas e projetos, como no Minhas Finanças.</p>
+    </div>
+    <button class="alternar" onclick="document.body.dataset.tema = document.body.dataset.tema === 'escuro' ? '' : 'escuro'">🌓 Alternar tema claro/escuro</button>
+  </header>
+
+  <main class="vitrine">
+
+    <!-- 1. Login -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="login">
+            <div class="logo">📚</div>
+            <h2>Agenda das Faculdades</h2>
+            <p>Entre com a mesma conta do computador</p>
+            <div class="entrada">E-mail</div>
+            <div class="entrada">Senha</div>
+            <div class="botao">Entrar</div>
+            <div class="link">Criar conta</div>
+            <div class="rodape">🔒 Seus dados ficam na sua conta e só você tem acesso a eles.<br>Dica: no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</div>
+          </div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">1 · Entrar<span>Login com e-mail e senha, a mesma conta do app do computador</span></figcaption>
+    </figure>
+
+    <!-- 2. Tarefas -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem">
+            <h2 class="titulo">Tarefas</h2>
+            <p class="sub">Sábado, 19 de dezembro</p>
+            <div class="chips"><span class="chip vermelho">2 atrasadas</span><span class="chip">3 hoje</span><span class="chip">6 no mês</span></div>
+
+            <div class="secao-cab vermelho"><h3>Atrasadas</h3><a>Reagendar</a></div>
+            <div class="grupo">
+              <div class="linha c-prova"><i class="circulo"></i><div><div class="l-titulo">P1 de Cálculo</div><div class="l-meta"><span class="atraso">📅 16 dez</span><span class="tipo">Prova</span></div></div><span class="l-onde">Cálculo II <i class="ponto" style="--p:#2563eb"></i></span></div>
+              <div class="linha c-trabalho"><i class="circulo"></i><div><div class="l-titulo">Modelagem ER</div><div class="l-meta"><span class="atraso">📅 18 dez</span><span class="tipo">Trabalho</span></div></div><span class="l-onde">Banco de Dados <i class="ponto" style="--p:#059669"></i></span></div>
+            </div>
+
+            <div class="secao-cab"><h3>Hoje <small>19 dez</small></h3></div>
+            <div class="grupo">
+              <div class="linha c-tarefa"><i class="circulo"></i><div><div class="l-titulo">Lista 4</div><div class="l-meta"><span>⏰ 10:00</span><span class="tipo">Tarefa</span><span>exercícios ímpares</span></div></div><span class="l-onde">Cálculo II <i class="ponto" style="--p:#2563eb"></i></span></div>
+              <div class="linha c-projeto"><i class="circulo"></i><div><div class="l-titulo">Mapear campos da API</div><div class="l-meta"><span class="tipo">Projeto</span></div></div><span class="l-onde">INT-01 <i class="ponto" style="--p:#ea580c"></i></span></div>
+              <div class="linha c-avulsa"><i class="circulo feito"></i><div><div class="l-titulo" style="text-decoration:line-through;color:var(--texto-3)">Comprar café</div><div class="l-meta"><span class="tipo">Nota</span></div></div><span class="l-onde">📝 Mercado</span></div>
+              <div class="adicionar">Adicionar tarefa</div>
+            </div>
+          </div>
+          <div class="fab">+</div>
+          <nav class="abas">
+            <div class="aba ativa"><b>☑️</b>Tarefas</div><div class="aba"><b>🗓️</b>Agenda</div><div class="aba"><b>🗒️</b>Notas</div><div class="aba"><b>💼</b>Projetos</div><div class="aba"><b>⚙️</b>Mais</div>
+          </nav>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">2 · Tarefas (tela inicial)<span>Atrasadas, hoje e o "+" para criar. Toque no círculo para concluir; toque na tarefa para abrir os detalhes</span></figcaption>
+    </figure>
+
+    <!-- 3. Agenda -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem">
+            <h2 class="titulo">Agenda</h2>
+            <p class="sub">Dezembro de 2026</p>
+            <div class="seg"><span class="on">Semana</span><span>Mês</span></div>
+            <div class="semana">
+              <div class="hoje">SÁB<b>19</b><i></i></div><div class="sel">DOM<b>20</b><i></i></div><div>SEG<b>21</b><i></i></div><div>TER<b>22</b><i></i></div><div>QUA<b>23</b></div><div>QUI<b>24</b><i></i></div><div>SEX<b>25</b></div>
+            </div>
+            <div class="dia-cab"><b>20 dez</b> · Amanhã · domingo</div>
+            <div class="grupo">
+              <div class="linha c-tarefa"><i class="circulo"></i><div><div class="l-titulo">Normalização</div><div class="l-meta"><span class="tipo">Tarefa</span></div></div><span class="l-onde">Banco de Dados <i class="ponto" style="--p:#059669"></i></span></div>
+              <div class="linha c-lembrete"><i class="circulo"></i><div><div class="l-titulo">🔔 Levar notebook</div><div class="l-meta"><span class="tipo">Lembrete</span></div></div><span class="l-onde">Univesp <i class="ponto" style="--p:#059669"></i></span></div>
+            </div>
+            <div class="dia-cab"><b>21 dez</b> · segunda-feira</div>
+            <div class="grupo">
+              <div class="linha c-projeto"><i class="circulo"></i><div><div class="l-titulo">Validar layout com o cliente</div><div class="l-meta"><span>⏰ 14:00</span><span class="tipo">Projeto</span></div></div><span class="l-onde">RPT-02 <i class="ponto" style="--p:#ea580c"></i></span></div>
+            </div>
+            <div class="dia-cab"><b>22 dez</b> · terça-feira</div>
+            <div class="grupo">
+              <div class="linha c-projeto"><i class="circulo"></i><div><div class="l-titulo">🎯 INT-01 Catracas</div><div class="l-meta"><span class="tipo">Due date · Review</span></div></div><span class="l-onde">Projeto Alfa <i class="ponto" style="--p:#ea580c"></i></span></div>
+            </div>
+          </div>
+          <div class="fab">+</div>
+          <nav class="abas">
+            <div class="aba"><b>☑️</b>Tarefas</div><div class="aba ativa"><b>🗓️</b>Agenda</div><div class="aba"><b>🗒️</b>Notas</div><div class="aba"><b>💼</b>Projetos</div><div class="aba"><b>⚙️</b>Mais</div>
+          </nav>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">3 · Agenda<span>Faixa da semana com bolinhas nos dias ocupados; em "Mês", o calendário completo</span></figcaption>
+    </figure>
+
+    <!-- 4. Nova tarefa -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem" style="opacity:.6">
+            <h2 class="titulo">Tarefas</h2>
+            <p class="sub">Sábado, 19 de dezembro</p>
+          </div>
+          <div class="escurecer"></div>
+          <div class="sheet">
+            <div class="pegador"></div>
+            <div class="sheet-topo"><span>Cancelar</span><b>Nova tarefa</b><span style="opacity:0">.</span></div>
+            <div class="campo-titulo">Ler capítulo 4</div>
+            <div class="campo-desc">Descrição (opcional)</div>
+            <div class="rotulo">Quando</div>
+            <div class="acoes-data"><span>Hoje</span><span class="on">📅 Amanhã</span><span>Escolher…</span><span>⏰ Hora</span></div>
+            <div class="rotulo">Vincular a</div>
+            <div class="vinculos"><span class="on">🎓 Matéria</span><span>💼 RICE</span><span>📝 Nota</span><span>Nenhum</span></div>
+            <div class="seletor">Cálculo II <small>Univesp · 3º sem ›</small></div>
+            <div class="tipos"><span class="on c-tarefa">Tarefa</span><span class="c-trabalho">Trabalho</span><span class="c-prova">Prova</span></div>
+            <div class="botao">Criar tarefa</div>
+          </div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">4 · Nova tarefa (painel de baixo)<span>Os mesmos vínculos do computador: matéria, RICE, nota ou nenhum. O título vem primeiro, como no Todoist</span></figcaption>
+    </figure>
+
+    <!-- 5. Notas -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem">
+            <h2 class="titulo">Notas</h2>
+            <p class="sub">12 notas em 3 coleções</p>
+            <div class="busca">🔍 Buscar nas notas</div>
+            <div class="chips"><span class="chip ativo">Todas</span><span class="chip">🏠 Casa</span><span class="chip">💼 Trabalho</span><span class="chip">📚 Faculdade</span></div>
+            <div class="nota-card"><h4>Lista de Mercado <span>📌</span></h4><p><b>agora</b>☐ arroz · ☐ café · ☑ leite</p><span class="etiqueta">🏠 Casa</span></div>
+            <div class="nota-card"><h4>Reunião de kickoff</h4><p><b>ontem</b>Escopo da integração, responsáveis…</p><span class="etiqueta">💼 Trabalho</span> <span class="etiqueta"><i class="ponto" style="--p:#ea580c"></i>INT-01 Catracas</span></div>
+            <div class="nota-card"><h4>Resumo — Derivadas</h4><p><b>16 dez</b>📷 Imagem · Regra da cadeia…</p><span class="etiqueta">📚 Faculdade</span> <span class="etiqueta"><i class="ponto" style="--p:#2563eb"></i>Cálculo II</span></div>
+            <div class="nota-card"><h4>Organização Semanal</h4><p><b>14 dez</b>• Segunda: academia · • Terça: …</p><span class="etiqueta">🏠 Casa</span></div>
+          </div>
+          <div class="fab">✎</div>
+          <nav class="abas">
+            <div class="aba"><b>☑️</b>Tarefas</div><div class="aba"><b>🗓️</b>Agenda</div><div class="aba ativa"><b>🗒️</b>Notas</div><div class="aba"><b>💼</b>Projetos</div><div class="aba"><b>⚙️</b>Mais</div>
+          </nav>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">5 · Notas<span>Coleções em chips, busca e vínculo com matéria ou RICE visível em cada nota</span></figcaption>
+    </figure>
+
+    <!-- 6. Nota aberta -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem folha">
+            <div class="barra-topo"><span>‹ Casa</span><span>📌 &nbsp; ⋯</span></div>
+            <h2>Lista de Mercado</h2>
+            <div class="meta">🏠 Casa · editada agora · sem vínculo</div>
+            <div class="check"><i></i>Arroz</div>
+            <div class="check"><i></i>Café</div>
+            <div class="check ok"><i></i>Leite</div>
+            <div class="check"><i></i>Frutas da semana</div>
+            <div class="imagem"></div>
+            <div class="tarefas-nota">
+              <h5>Tarefas desta nota · 1 pendente</h5>
+              <div class="linha c-avulsa"><i class="circulo"></i><div><div class="l-titulo">Ir ao mercado</div><div class="l-meta"><span>📅 hoje</span></div></div><span></span></div>
+            </div>
+          </div>
+          <div class="barra-formato"><span>☑︎</span><span>•</span><span>—</span><span>H</span><span>🖼</span><span>+ Tarefa</span></div>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">6 · Nota aberta<span>Checklist, tópicos, imagem da galeria ou câmera e "+ Tarefa" na barra de cima do teclado</span></figcaption>
+    </figure>
+
+    <!-- 7. Projetos -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem">
+            <h2 class="titulo">Projetos</h2>
+            <div class="chips" style="margin-top:12px"><span class="chip ativo">Atuais</span><span class="chip">Passados</span></div>
+            <div class="projeto">
+              <h4><i class="ponto" style="--p:#ea580c"></i>Projeto Alfa <small>Atual</small></h4>
+              <div class="rice"><div class="rice-topo"><span class="rice-tipo">INT</span>INT-01 Catracas<span class="pill" style="--s:#7c3aed">Review</span></div><div class="rice-info"><span>🎯 22 dez</span><span>3 de 4 tarefas</span></div><div class="barra"><i style="width:75%"></i></div></div>
+              <div class="rice"><div class="rice-topo"><span class="rice-tipo">INT</span>INT-02 Pagamentos<span class="pill" style="--s:#2563eb">In progress</span></div><div class="rice-info"><span>🎯 08 jan</span><span>1 de 5 tarefas</span></div><div class="barra"><i style="width:20%"></i></div></div>
+              <div class="rice"><div class="rice-topo"><span class="rice-tipo">RPT</span>RPT-02 Vendas<span class="pill" style="--s:#dc2626">Blocked</span></div><div class="rice-info"><span>sem due date</span><span>0 de 2 tarefas</span></div><div class="barra"><i style="width:0"></i></div></div>
+            </div>
+            <div class="projeto">
+              <h4><i class="ponto" style="--p:#0891b2"></i>Projeto Beta <small>Atual</small></h4>
+              <div class="rice"><div class="rice-topo"><span class="rice-tipo">CNV</span>CNV-01 Clientes<span class="pill" style="--s:#64748b">On hold</span></div><div class="rice-info"><span>🎯 15 jan</span><span>2 de 2 tarefas</span></div><div class="barra"><i style="width:100%"></i></div></div>
+            </div>
+          </div>
+          <nav class="abas">
+            <div class="aba"><b>☑️</b>Tarefas</div><div class="aba"><b>🗓️</b>Agenda</div><div class="aba"><b>🗒️</b>Notas</div><div class="aba ativa"><b>💼</b>Projetos</div><div class="aba"><b>⚙️</b>Mais</div>
+          </nav>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">7 · Projetos<span>RICEs com tipo, status colorido, due date e progresso das tarefas. Toque para mudar o status</span></figcaption>
+    </figure>
+
+    <!-- 8. Mais / Ajustes -->
+    <figure style="margin:0">
+      <div class="iphone"><div class="notch"></div><div class="status">9:41<i>▂▄▆ ▮▮▮</i></div>
+        <div class="tela">
+          <div class="rolagem">
+            <h2 class="titulo">Mais</h2>
+            <div class="conta" style="margin-top:14px"><div class="avatar">P</div><div><b>Pedro</b><small>voce@email.com</small></div></div>
+            <div class="rotulo">Sincronização</div>
+            <div class="grupo">
+              <div class="item-ajuste">Status <span class="verde">✓ Sincronizado</span></div>
+              <div class="item-ajuste">Última atualização <small>agora há pouco</small></div>
+              <div class="item-ajuste">Alterações offline <small>0 na fila</small></div>
+            </div>
+            <p class="nota-rodape">Sem internet, o que você fizer fica guardado no iPhone e sobe sozinho quando a conexão voltar.</p>
+            <div class="rotulo">Organização</div>
+            <div class="grupo">
+              <div class="item-ajuste">🎓 Faculdades e matérias <small>›</small></div>
+              <div class="item-ajuste">🔔 Lembretes <small>›</small></div>
+              <div class="item-ajuste">🌓 Tema <small>Sistema ›</small></div>
+              <div class="item-ajuste">💬 Chats com o Claude <small>só no computador</small></div>
+            </div>
+            <div class="grupo">
+              <div class="item-ajuste">Trocar de conta <small>›</small></div>
+              <div class="item-ajuste vermelho">Sair</div>
+            </div>
+          </div>
+          <nav class="abas">
+            <div class="aba"><b>☑️</b>Tarefas</div><div class="aba"><b>🗓️</b>Agenda</div><div class="aba"><b>🗒️</b>Notas</div><div class="aba"><b>💼</b>Projetos</div><div class="aba ativa"><b>⚙️</b>Mais</div>
+          </nav>
+        </div>
+        <div class="home-ind"></div>
+      </div>
+      <figcaption class="tela-legenda">8 · Mais / ajustes<span>Conta, status da sincronização, cadastros e tema</span></figcaption>
+    </figure>
+  </main>
+
+  <section class="arquitetura">
+    <h2>🔗 Como o celular e o computador ficam ligados (igual ao Minhas Finanças)</h2>
+    <p>Os dados saem do arquivo local do computador e passam a morar numa conta sua na nuvem. Os dois apps leem e gravam no mesmo lugar.</p>
+    <div class="fluxo">
+      <div class="caixa"><div class="ic">💻</div><b>App do computador</b><span>O Electron de hoje, com login.<br>Os chats com o Claude continuam só aqui.</span></div>
+      <div class="seta">⇄<small>login + dados</small></div>
+      <div class="caixa nuvem"><div class="ic">☁️</div><b>Supabase (sua conta)</b><span>Banco Postgres com tarefas, notas, projetos e lembretes.<br>Storage: imagens das notas.<br>RLS: cada conta só enxerga os próprios dados.</span></div>
+      <div class="seta">⇄<small>login + dados</small></div>
+      <div class="caixa"><div class="ic">📱</div><b>App do iPhone (PWA)</b><span>Instalado pela Tela de Início do Safari, hospedado na Cloudflare.<br>Funciona sem internet, com fila.</span></div>
+    </div>
+    <div class="colunas">
+      <div>
+        <h3>Como funciona no dia a dia</h3>
+        <ul>
+          <li>Login com o mesmo e-mail e senha nos dois apps.</li>
+          <li>Criou uma tarefa no celular? Ela aparece no computador na próxima atualização, e vice-versa.</li>
+          <li>Sem internet, as mudanças ficam numa fila no aparelho e sobem sozinhas depois.</li>
+          <li>No computador, a sessão fica criptografada pelo Windows (safeStorage).</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Passagem dos dados de hoje</h3>
+        <ul>
+          <li>Na primeira vez que você entrar no PC, o botão "Enviar para a conta" sobe o banco atual e as imagens das notas, uma única vez.</li>
+          <li>O arquivo local antigo fica guardado como cópia de segurança.</li>
+          <li>Exportação de backup em JSON pelos ajustes.</li>
+        </ul>
+      </div>
+      <div>
+        <h3>Pontos para decidir</h3>
+        <ul>
+          <li><b>Dados da empresa na nuvem:</b> os projetos e RICEs passariam a ficar no Supabase. Dá para manter Projetos só no computador, se a política da empresa pedir.</li>
+          <li><b>Chats com o Claude:</b> continuam só no PC, porque usam o Claude Code instalado na máquina.</li>
+          <li><b>Avisos no iPhone:</b> notificações de prazo são possíveis com o app na Tela de Início (iOS 16.4+).</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+</body>
+</html>

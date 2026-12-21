@@ -1,0 +1,8 @@
+// App do celular (PWA) servido como arquivos estáticos pelo Cloudflare.
+// Publicar: npm run deploy:celular
+{
+  "name": "agenda-faculdades",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "assets": { "directory": "./dist/mobile" }
+}

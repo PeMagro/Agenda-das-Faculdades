@@ -4,8 +4,9 @@ const TIPOS = {
   prova: 'Prova',
 };
 const STATUS_CURSO = { pendente: 'Pendente', cursando: 'Cursando', concluido: 'Concluído' };
-const STATUS_PROJETO = { trabalhando: 'Trabalhando', futuro: 'Futuro', finalizado: 'Finalizado' };
-const STATUS_RICE = { em_progresso: 'Em progresso', concluido: 'Concluído', block: 'Block' };
+const STATUS_PROJETO = { atual: 'Atual', passado: 'Passado' };
+const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', completed: 'Completed' };
+const TIPOS_RICE = { rpt: 'RPT', int: 'INT', cnv: 'CNV', ext: 'EXT' };
 const MODELOS = {
   opus: { rotulo: 'Opus', descricao: 'mais capaz, consome mais do limite do plano' },
   sonnet: { rotulo: 'Sonnet', descricao: 'equilibrado' },
@@ -65,11 +66,20 @@ function textoPrazo(item) {
 }
 
 let toastTimer;
-function mostrarToast(mensagem, tipo = 'erro') {
+// acao opcional: { rotulo, fn } mostra um botão no aviso (ex.: "Desfazer").
+function mostrarToast(mensagem, tipo = 'erro', acao = null) {
   toast.textContent = mensagem;
+  if (acao) {
+    const botao = document.createElement('button');
+    botao.type = 'button';
+    botao.className = 'toast-acao';
+    botao.textContent = acao.rotulo;
+    botao.addEventListener('click', () => { toast.classList.add('oculto'); acao.fn(); }, { once: true });
+    toast.append(botao);
+  }
   toast.className = `toast ${tipo}`;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toast.classList.add('oculto'), tipo === 'erro' ? 6000 : 2500);
+  toastTimer = setTimeout(() => toast.classList.add('oculto'), acao ? 7000 : tipo === 'erro' ? 6000 : 2500);
 }
 
 async function chamar(metodo, args) {
@@ -88,7 +98,8 @@ function pontoFaculdade(cor) {
 // Markdown mínimo pras respostas do Claude: blocos de código, títulos, listas, negrito, código inline e links.
 function renderizarMarkdown(texto) {
   const blocos = [];
-  let fonte = String(texto ?? '').replace(/\r\n/g, '\n');
+  // \u0000 é o marcador interno dos blocos de código: remove do texto vindo de fora.
+  let fonte = String(texto ?? '').replace(/\r\n/g, '\n').replace(/\u0000/g, '');
   fonte = fonte.replace(/```[^\n]*\n([\s\S]*?)```/g, (_, codigo) => {
     blocos.push(`<pre><code>${esc(codigo.replace(/\n$/, ''))}</code></pre>`);
     return `\u0000${blocos.length - 1}\u0000`;
@@ -116,7 +127,7 @@ function renderizarMarkdown(texto) {
     const titulo = linha.match(/^(#{1,3})\s+(.*)$/);
     if (titulo) { fecharParag(); fecharLista(); html += `<h${titulo[1].length + 1}>${inline(titulo[2])}</h${titulo[1].length + 1}>`; continue; }
     const itemNum = linha.match(/^\s*\d+[.)]\s+(.*)$/);
-    const itemPonto = linha.match(/^\s*[-*•]\s+(.*)$/);
+    const itemPonto = linha.match(/^\s*[-*•—]\s+(.*)$/);
     if (itemNum || itemPonto) {
       fecharParag();
       const tag = itemNum ? 'ol' : 'ul';
@@ -152,12 +163,15 @@ function rotaAtual() {
 
 async function renderizar() {
   const { nome, parametro } = rotaAtual();
-  document.querySelectorAll('.menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.rota === nome));
-  conteudo.classList.remove('chat-aberto');
+  const rotaMenu = nome === 'proximas' ? 'tarefas' : nome;
+  document.querySelectorAll('.menu a').forEach((a) => a.classList.toggle('ativo', a.dataset.rota === rotaMenu));
+  conteudo.classList.remove('chat-aberto', 'notas-aberto');
   switch (nome) {
-    case 'proximas': return renderProximas();
+    case 'tarefas':
+    case 'proximas': return renderTarefas(); // 'proximas' = endereço antigo
     case 'faculdades': return renderFaculdades();
     case 'projetos': return renderProjetos();
+    case 'notas': return renderNotas(); // notas.js
     case 'chats': return parametro ? renderChat(parametro) : renderChats();
     default: return renderCalendario();
   }
@@ -171,24 +185,28 @@ async function renderCalendario() {
   const inicio = iso(new Date(ano, mes, 1 - deslocamento));
   const fim = iso(new Date(ano, mes, 1 - deslocamento + 41));
 
-  const [atividades, lembretes, faculdades, tarefasRice, projetos] = await Promise.all([
+  const [atividades, lembretes, faculdades, tarefasRice, projetos, ricesPrazo, avulsas] = await Promise.all([
     chamar('listarAtividades', { inicio, fim }),
     chamar('listarLembretes', { inicio, fim }),
     chamar('listarFaculdades'),
     chamar('listarTarefasRice', { inicio, fim }),
     chamar('listarProjetos'),
+    chamar('listarRicesComPrazo', { inicio, fim }),
+    chamar('listarTarefasAvulsas', { inicio, fim }),
   ]);
 
   const porDia = new Map();
   const adicionar = (item) => {
-    const oculto = item.origem === 'rice' ? estado.projetosOcultos.has(item.projeto_id) : estado.faculdadesOcultas.has(item.faculdade_id);
+    const oculto = item.origem === 'rice' || item.origem === 'rice-due' ? estado.projetosOcultos.has(item.projeto_id) : estado.faculdadesOcultas.has(item.faculdade_id);
     if (oculto) return;
     if (!porDia.has(item.data)) porDia.set(item.data, []);
     porDia.get(item.data).push(item);
   };
   lembretes.forEach(adicionar);
   atividades.forEach(adicionar);
+  ricesPrazo.forEach((r) => adicionar(comoItemRice(r)));
   tarefasRice.forEach((t) => adicionar({ ...t, origem: 'rice' }));
+  avulsas.forEach((t) => adicionar({ ...t, origem: 'avulsa' }));
 
   const hoje = hojeISO();
   let celulas = '';
@@ -197,7 +215,7 @@ async function renderCalendario() {
     const chave = iso(d);
     const classes = ['dia', d.getMonth() !== mes ? 'fora' : '', chave === hoje ? 'hoje' : ''].join(' ');
     const itens = (porDia.get(chave) ?? [])
-      .map((it) => (it.origem === 'rice' ? chipTarefaRice(it) : it.tipo ? chipAtividade(it) : chipLembrete(it)))
+      .map((it) => (it.origem === 'avulsa' ? chipTarefaAvulsa(it) : it.origem === 'rice-due' ? chipRicePrazo(it) : it.origem === 'rice' ? chipTarefaRice(it) : it.tipo ? chipAtividade(it) : chipLembrete(it)))
       .join('');
     celulas += `
       <div class="${classes}" data-dia="${chave}">
@@ -215,7 +233,7 @@ async function renderCalendario() {
   const filtros = faculdades.map((f) => `
     <button class="filtro ${estado.faculdadesOcultas.has(f.id) ? 'inativo' : ''}" data-filtro="${f.id}" title="Mostrar/ocultar">
       ${pontoFaculdade(f.cor)}${esc(f.nome)}
-    </button>`).join('') + projetos.filter((p) => p.status !== 'finalizado').map((p) => `
+    </button>`).join('') + projetos.filter((p) => p.status !== 'passado').map((p) => `
     <button class="filtro ${estado.projetosOcultos.has(p.id) ? 'inativo' : ''}" data-filtro-projeto="${p.id}" title="Projeto: mostrar/ocultar">
       ${pontoFaculdade(p.cor)}${esc(p.nome)}
     </button>`).join('');
@@ -263,97 +281,252 @@ function chipTarefaRice(t) {
     </button>`;
 }
 
-// ---------- Próximas ----------
+// RICE com due date vira um item de agenda: concluído quando o status é completed.
+function comoItemRice(r) {
+  return { ...r, origem: 'rice-due', data: r.due_date, rice_status: r.status, status: r.status === 'completed' ? 'concluida' : 'pendente' };
+}
 
-async function renderProximas() {
-  const [atividades, lembretes, tarefasRice] = await Promise.all([
+// Prefixa o tipo, a menos que o nome já comece com ele (ex.: "INT-01 Catracas").
+function rotuloRice(r) {
+  if (!r.tipo || r.nome.toUpperCase().startsWith(TIPOS_RICE[r.tipo])) return r.nome;
+  return `${TIPOS_RICE[r.tipo]} · ${r.nome}`;
+}
+
+function chipRicePrazo(r) {
+  return `
+    <button class="chip tipo-projeto chip-rice ${r.status === 'concluida' ? 'concluida' : ''}" data-rice-prazo="${r.id}"
+            title="Due date · Projeto ${esc(r.projeto_nome)} · RICE ${esc(rotuloRice(r))}${r.rice_status ? ` (${STATUS_RICE[r.rice_status]})` : ''}">
+      ${pontoFaculdade(r.projeto_cor)}
+      <span class="chip-texto">🎯 ${esc(rotuloRice(r))}</span>
+    </button>`;
+}
+
+// ---------- Tarefas (inspirada no Todoist: Atrasadas, Hoje e Próximos dias) ----------
+
+const DIAS_SEMANA_LONGOS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+const dataCurta = (s) => { const d = dataDeISO(s); return `${d.getDate()} ${MESES_CURTOS[d.getMonth()]}`; };
+const origemDe = (item) => item.origem ?? (item.tipo ? 'atividade' : 'lembrete');
+
+// Último dia mostrado em "Próximos dias": fim do mês atual, ou do mês seguinte a partir do dia 25.
+function fimJanelaTarefas(hoje = new Date()) {
+  const meses = hoje.getDate() >= 25 ? 2 : 1;
+  return iso(new Date(hoje.getFullYear(), hoje.getMonth() + meses, 0));
+}
+
+async function renderTarefas() {
+  const [atividades, lembretes, tarefasRice, ricesPrazo, avulsas] = await Promise.all([
     chamar('listarPendentes'), chamar('listarLembretesPendentes'), chamar('listarTarefasRicePendentes'),
+    chamar('listarRicesPendentesComPrazo'), chamar('listarTarefasAvulsasPendentes'),
   ]);
   const concluidas = estado.mostrarConcluidas
-    ? [
-      ...await chamar('listarConcluidasRecentes', { limite: 30 }),
-      ...(await chamar('listarTarefasRiceConcluidasRecentes', { limite: 30 })).map((t) => ({ ...t, origem: 'rice' })),
-    ].sort((a, b) => b.data.localeCompare(a.data))
+    ? await Promise.all([
+      chamar('listarConcluidasRecentes', { limite: 30 }),
+      chamar('listarTarefasRiceConcluidasRecentes', { limite: 30 }),
+      chamar('listarRicesConcluidosComPrazo', { limite: 30 }),
+      chamar('listarTarefasAvulsasConcluidasRecentes', { limite: 30 }),
+    ]).then(([ativs, tarefas, rices, soltas]) => [
+      ...ativs,
+      ...tarefas.map((t) => ({ ...t, origem: 'rice' })),
+      ...rices.map(comoItemRice),
+      ...soltas.map((t) => ({ ...t, origem: 'avulsa' })),
+    ].sort((a, b) => b.data.localeCompare(a.data)))
     : [];
-  const hoje = hojeISO();
 
-  const pendentes = [...atividades, ...lembretes, ...tarefasRice.map((t) => ({ ...t, origem: 'rice' }))].sort((a, b) => a.data.localeCompare(b.data) || (a.hora ?? '').localeCompare(b.hora ?? ''));
-  const grupos = { atrasadas: [], hoje: [], semana: [], depois: [] };
-  for (const item of pendentes) {
-    const d = diasEntre(hoje, item.data);
-    if (d < 0) grupos.atrasadas.push(item);
-    else if (d === 0) grupos.hoje.push(item);
-    else if (d <= 7) grupos.semana.push(item);
-    else grupos.depois.push(item);
+  const hoje = hojeISO();
+  const fimJanela = fimJanelaTarefas();
+  const pendentes = [...atividades, ...lembretes, ...tarefasRice.map((t) => ({ ...t, origem: 'rice' })), ...ricesPrazo.map(comoItemRice),
+    ...avulsas.map((t) => ({ ...t, origem: 'avulsa' }))]
+    .sort((a, b) => a.data.localeCompare(b.data) || (a.hora ?? '99').localeCompare(b.hora ?? '99') || a.titulo?.localeCompare?.(b.titulo ?? '') || 0);
+  const atrasadas = pendentes.filter((i) => i.data < hoje);
+  const deHoje = pendentes.filter((i) => i.data === hoje);
+  const proximos = pendentes.filter((i) => i.data > hoje && i.data <= fimJanela);
+  const depois = pendentes.filter((i) => i.data > fimJanela);
+  estado.tarefasAtrasadas = atrasadas; // usado pelo botão "Reagendar"
+
+  const porDia = new Map();
+  for (const item of proximos) {
+    if (!porDia.has(item.data)) porDia.set(item.data, []);
+    porDia.get(item.data).push(item);
   }
 
-  const secao = (chave, titulo, lista) => lista.length ? `
-    <section class="secao ${chave}">
-      <h3 class="secao-titulo">${titulo} <span class="contagem">${lista.length}</span></h3>
-      ${lista.map(itemLista).join('')}
-    </section>` : '';
+  const agoraD = new Date();
+  const resumo = [
+    `${DIAS_SEMANA_LONGOS[agoraD.getDay()]}, ${agoraD.getDate()} de ${MESES[agoraD.getMonth()]}`,
+    deHoje.length ? `${deHoje.length} para hoje` : 'nada para hoje',
+    atrasadas.length ? `<span class="resumo-atrasadas">${atrasadas.length} atrasada(s)</span>` : '',
+  ].filter(Boolean).join(' · ');
 
   conteudo.innerHTML = `
-    <header class="topo">
-      <h1>Próximas atividades</h1>
-      <button class="btn" data-acao="alternar-concluidas">${estado.mostrarConcluidas ? 'Ocultar concluídas' : 'Mostrar concluídas'}</button>
-    </header>
-    ${pendentes.length ? '' : '<div class="vazio">Nada pendente. Use "+ Nova atividade", "+ Novo lembrete" ou clique em um dia do calendário.</div>'}
-    ${secao('atrasadas', 'Atrasadas', grupos.atrasadas)}
-    ${secao('hoje', 'Hoje', grupos.hoje)}
-    ${secao('semana', 'Próximos 7 dias', grupos.semana)}
-    ${secao('depois', 'Mais adiante', grupos.depois)}
-    ${secao('concluidas', 'Concluídas recentemente', concluidas)}`;
+    <div class="tarefas">
+      <header class="tarefas-topo">
+        <div>
+          <h1>Tarefas</h1>
+          <p class="tarefas-resumo">${resumo}</p>
+        </div>
+        <button class="btn btn-pequeno" data-acao="alternar-concluidas">${estado.mostrarConcluidas ? 'Ocultar concluídas' : 'Mostrar concluídas'}</button>
+      </header>
+
+      ${atrasadas.length ? `
+        <section class="tarefas-secao atrasadas">
+          <div class="tarefas-secao-cab">
+            <h2>Atrasadas <span class="tarefas-contagem">${atrasadas.length}</span></h2>
+            <button class="tarefas-link" data-acao="reagendar-atrasadas" title="Muda a data de todas as atrasadas para hoje">Reagendar para hoje</button>
+          </div>
+          ${atrasadas.map((i) => linhaTarefa(i, { mostrarData: true })).join('')}
+        </section>` : ''}
+
+      <section class="tarefas-secao hoje">
+        <div class="tarefas-secao-cab">
+          <h2>Hoje <span class="tarefas-sub">${dataCurta(hoje)} · ${DIAS_SEMANA_LONGOS[agoraD.getDay()]}</span> ${deHoje.length ? `<span class="tarefas-contagem">${deHoje.length}</span>` : ''}</h2>
+        </div>
+        ${deHoje.length ? deHoje.map((i) => linhaTarefa(i)).join('') : `<div class="tarefas-vazio">${atrasadas.length ? 'Nada marcado para hoje. Que tal resolver as atrasadas?' : '🎉 Tudo em dia! Aproveite o dia.'}</div>`}
+        ${botaoAdicionar(hoje)}
+      </section>
+
+      ${secaoProximos(hoje, fimJanela, porDia)}
+
+      ${depois.length ? `
+        <details class="tarefas-secao tarefas-depois" ${estado.tarefasDepoisAberto ? 'open' : ''} data-depois>
+          <summary><h2>Mais adiante <span class="tarefas-contagem">${depois.length}</span></h2><span class="tarefas-sub">depois de ${dataCurta(fimJanela)}</span></summary>
+          ${depois.map((i) => linhaTarefa(i, { mostrarData: true })).join('')}
+        </details>` : ''}
+
+      ${concluidas.length ? `
+        <section class="tarefas-secao concluidas">
+          <div class="tarefas-secao-cab"><h2>Concluídas recentemente <span class="tarefas-contagem">${concluidas.length}</span></h2></div>
+          ${concluidas.map((i) => linhaTarefa(i, { mostrarData: true })).join('')}
+        </section>` : ''}
+    </div>`;
 }
 
-function itemLista(item) {
-  if (item.origem === 'rice') return itemListaRice(item);
-  const data = dataDeISO(item.data);
-  const prazo = textoPrazo(item);
-  const lembrete = !item.tipo;
+function secaoProximos(hoje, fimJanela, porDia) {
+  const inicio = dataDeISO(hoje);
+  const fim = dataDeISO(fimJanela);
+  // Faixa de dias (como o "Em breve" do Todoist): clicar leva ao dia ou cria uma tarefa nele.
+  let faixa = '';
+  let blocos = '';
+  let mesAtual = -1;
+  for (let d = new Date(inicio.getFullYear(), inicio.getMonth(), inicio.getDate() + 1); d <= fim; d.setDate(d.getDate() + 1)) {
+    const chave = iso(d);
+    const itens = porDia.get(chave) ?? [];
+    if (d.getMonth() !== mesAtual) {
+      mesAtual = d.getMonth();
+      faixa += `<span class="faixa-mes">${MESES_CURTOS[mesAtual]}</span>`;
+      const temNoMes = [...porDia.keys()].some((k) => dataDeISO(k).getMonth() === mesAtual);
+      const titulo = mesAtual === inicio.getMonth() ? `Resto de ${MESES[mesAtual]}` : `${MESES[mesAtual]} de ${d.getFullYear()}`;
+      blocos += `<h2 class="tarefas-mes">${titulo}</h2>${temNoMes ? '' : `<div class="tarefas-vazio">Nada marcado em ${MESES[mesAtual]} ainda.</div>`}`;
+    }
+    const fimDeSemana = d.getDay() === 0 || d.getDay() === 6;
+    faixa += `
+      <button class="faixa-dia ${itens.length ? 'tem' : ''} ${fimDeSemana ? 'fds' : ''}" ${itens.length ? `data-ir-dia="${chave}"` : `data-nova="${chave}"`}
+              title="${itens.length ? `${itens.length} item(ns) em ${dataCurta(chave)}` : `Adicionar tarefa em ${dataCurta(chave)}`}">
+        <span>${DIAS_SEMANA[d.getDay()].slice(0, 3)}</span><b>${d.getDate()}</b>${itens.length ? `<i>${itens.length}</i>` : ''}
+      </button>`;
+    if (!itens.length) continue;
+    const dias = diasEntre(hoje, chave);
+    blocos += `
+      <div class="tarefas-dia" id="dia-${chave}">
+        <h3 class="tarefas-dia-cab"><b>${dataCurta(chave)}</b> · ${dias === 1 ? 'Amanhã · ' : ''}${DIAS_SEMANA_LONGOS[d.getDay()]}</h3>
+        ${itens.map((i) => linhaTarefa(i)).join('')}
+        ${botaoAdicionar(chave)}
+      </div>`;
+  }
+  if (!faixa) return '';
+  return `
+    <section class="tarefas-secao proximos">
+      <div class="tarefas-secao-cab"><h2>Próximos dias <span class="tarefas-contagem">${[...porDia.values()].reduce((n, l) => n + l.length, 0)}</span></h2></div>
+      <div class="faixa-dias">${faixa}</div>
+      ${blocos}
+    </section>`;
+}
+
+const botaoAdicionar = (data) => `<button class="tarefas-adicionar" data-nova="${data}"><span>+</span> Adicionar tarefa</button>`;
+
+// Uma linha no estilo Todoist: círculo para concluir, título, detalhes embaixo e o "onde" à direita.
+function linhaTarefa(item, { mostrarData = false } = {}) {
+  const origem = origemDe(item);
   const concluida = item.status === 'concluida';
-  const meta = lembrete
-    ? `${esc(item.faculdade_nome)}${item.materia_nome ? ` · ${esc(item.materia_nome)}` : ''}`
-    : `${esc(item.faculdade_nome)} · Semestre ${item.semestre_numero} · ${esc(item.materia_nome)}${item.hora ? ` · ${esc(item.hora)}` : ''}`;
+  const hoje = hojeISO();
+  const atrasada = !concluida && item.data < hoje;
+  let classeTipo, atributo, titulo, etiqueta, onde, cor;
+  if (origem === 'atividade') {
+    classeTipo = `tipo-${item.tipo}`; atributo = `data-atividade="${item.id}"`; titulo = esc(item.titulo);
+    etiqueta = TIPOS[item.tipo]; onde = esc(item.materia_nome); cor = item.faculdade_cor;
+  } else if (origem === 'lembrete') {
+    classeTipo = 'tipo-lembrete'; atributo = `data-lembrete="${item.id}"`; titulo = `🔔 ${esc(item.titulo)}`;
+    etiqueta = 'Lembrete'; onde = esc(item.materia_nome || item.faculdade_nome); cor = item.faculdade_cor;
+  } else if (origem === 'avulsa') {
+    classeTipo = 'tipo-avulsa'; atributo = `data-tarefa-avulsa="${item.id}"`; titulo = esc(item.titulo);
+    etiqueta = item.nota_id ? 'Nota' : 'Avulsa'; onde = item.nota_id ? `📝 ${esc(item.nota_titulo)}` : 'Sem vínculo'; cor = null;
+  } else if (origem === 'rice') {
+    classeTipo = 'tipo-projeto'; atributo = `data-tarefa-rice="${item.id}"`; titulo = esc(item.titulo);
+    etiqueta = 'Projeto'; onde = `${esc(item.projeto_nome)} · ${esc(item.rice_nome)}`; cor = item.projeto_cor;
+  } else {
+    classeTipo = 'tipo-projeto'; atributo = `data-rice-prazo="${item.id}"`; titulo = `🎯 ${esc(rotuloRice(item))}`;
+    etiqueta = `Due date${item.rice_status ? ` · ${STATUS_RICE[item.rice_status]}` : ''}`; onde = esc(item.projeto_nome); cor = item.projeto_cor;
+  }
+  const descricao = String(item.descricao ?? '').split('\n').find((l) => l.trim()) ?? '';
+  const meta = [
+    mostrarData ? `<span class="tarefa-data ${atrasada ? 'atrasada' : ''}">📅 ${dataCurta(item.data)}</span>` : '',
+    item.hora ? `<span class="tarefa-hora">⏰ ${esc(item.hora)}</span>` : '',
+    `<span class="tarefa-etiqueta">${esc(etiqueta)}</span>`,
+    descricao ? `<span class="tarefa-desc">${esc(descricao)}</span>` : '',
+  ].filter(Boolean).join('');
   return `
-    <article class="item ${lembrete ? 'lembrete tipo-lembrete' : `tipo-${item.tipo}`} ${concluida ? 'concluida' : ''}"
-             ${lembrete ? `data-lembrete="${item.id}"` : `data-atividade="${item.id}"`}>
-      <label class="check" title="${concluida ? 'Reabrir' : 'Marcar como concluída'}">
-        <input type="checkbox" ${lembrete ? `data-concluir-lembrete="${item.id}"` : `data-concluir="${item.id}"`} ${concluida ? 'checked' : ''}>
-      </label>
-      <div class="item-data"><b>${data.getDate()}</b><span>${MESES_CURTOS[data.getMonth()]}</span></div>
-      <div class="item-corpo">
-        <div class="item-titulo">${esc(item.titulo)}</div>
-        <div class="item-meta">${pontoFaculdade(item.faculdade_cor)}<span>${meta}</span></div>
+    <article class="tarefa ${classeTipo} ${concluida ? 'concluida' : ''}" ${atributo}>
+      <button class="tarefa-check" data-concluir-item="${origem}:${item.id}" ${concluida ? 'data-concluida="1"' : ''} ${origem === 'rice-due' && item.rice_status ? `data-status-anterior="${esc(item.rice_status)}"` : ''}
+              title="${concluida ? 'Reabrir' : origem === 'rice-due' ? 'Marcar RICE como Completed' : 'Concluir'}" aria-label="Concluir"></button>
+      <div class="tarefa-corpo">
+        <div class="tarefa-titulo">${titulo}</div>
+        <div class="tarefa-meta">${meta}</div>
       </div>
-      <span class="badge ${lembrete ? 'tipo-lembrete' : `tipo-${item.tipo}`}">${lembrete ? 'Lembrete' : TIPOS[item.tipo]}</span>
-      <span class="prazo ${prazo.classe}">${prazo.texto}</span>
+      <span class="tarefa-onde" title="${onde}">${onde}${pontoFaculdade(cor)}</span>
     </article>`;
 }
 
-function itemListaRice(t) {
-  const data = dataDeISO(t.data);
-  const prazo = textoPrazo(t);
-  const concluida = t.status === 'concluida';
-  return `
-    <article class="item tipo-projeto ${concluida ? 'concluida' : ''}" data-tarefa-rice="${t.id}">
-      <label class="check" title="${concluida ? 'Reabrir' : 'Marcar como concluída'}">
-        <input type="checkbox" data-concluir-tarefa-rice="${t.id}" ${concluida ? 'checked' : ''}>
-      </label>
-      <div class="item-data"><b>${data.getDate()}</b><span>${MESES_CURTOS[data.getMonth()]}</span></div>
-      <div class="item-corpo">
-        <div class="item-titulo">${esc(t.titulo)}</div>
-        <div class="item-meta">${pontoFaculdade(t.projeto_cor)}<span>${esc(t.projeto_nome)} · RICE ${esc(t.rice_nome)}${t.hora ? ` · ${esc(t.hora)}` : ''}</span></div>
-      </div>
-      <span class="badge tipo-projeto">Projeto</span>
-      <span class="prazo ${prazo.classe}">${prazo.texto}</span>
-    </article>`;
+// statusAnterior: ao reabrir um RICE, volta para o status que ele tinha (padrão: In progress).
+function definirConclusaoItem(origem, id, concluir, statusAnterior) {
+  const status = concluir ? 'concluida' : 'pendente';
+  if (origem === 'atividade') return chamar('definirStatusAtividade', { id, status });
+  if (origem === 'lembrete') return chamar('definirStatusLembrete', { id, status });
+  if (origem === 'rice') return chamar('definirStatusTarefaRice', { id, status });
+  if (origem === 'avulsa') return chamar('definirStatusTarefaAvulsa', { id, status });
+  const reaberto = statusAnterior && statusAnterior !== 'completed' && STATUS_RICE[statusAnterior] ? statusAnterior : 'in_progress';
+  return chamar('definirStatusRice', { id, status: concluir ? 'completed' : reaberto });
+}
+
+async function concluirItemTarefa(botao) {
+  const [origem, idTexto] = botao.dataset.concluirItem.split(':');
+  const id = Number(idTexto);
+  const reabrir = botao.dataset.concluida === '1';
+  botao.closest('.tarefa')?.classList.add(reabrir ? 'reabrindo' : 'concluindo');
+  await Promise.all([definirConclusaoItem(origem, id, !reabrir), new Promise((r) => setTimeout(r, reabrir ? 0 : 320))]);
+  await renderizar();
+  if (!reabrir) {
+    mostrarToast('Tarefa concluída.', 'ok', {
+      rotulo: 'Desfazer',
+      fn: async () => { await definirConclusaoItem(origem, id, false, botao.dataset.statusAnterior); renderizar(); },
+    });
+  }
+}
+
+async function reagendarAtrasadas() {
+  const itens = (estado.tarefasAtrasadas ?? []).map((i) => ({ origem: origemDe(i), id: i.id, data: i.data }));
+  if (!itens.length) return;
+  const hoje = hojeISO();
+  await chamar('reagendarItens', itens.map((i) => ({ ...i, data: hoje })));
+  await renderizar();
+  mostrarToast(`${itens.length} tarefa(s) reagendada(s) para hoje.`, 'ok', {
+    rotulo: 'Desfazer',
+    fn: async () => { await chamar('reagendarItens', itens); renderizar(); },
+  });
 }
 
 // ---------- Projetos ----------
 
-function opcoesDe(rotulos, atual) {
-  return Object.entries(rotulos)
+function opcoesDe(rotulos, atual, { vazio } = {}) {
+  const primeira = vazio ? `<option value="" ${!atual ? 'selected' : ''}>${vazio}</option>` : '';
+  return primeira + Object.entries(rotulos)
     .map(([v, r]) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${r}</option>`)
     .join('');
 }
@@ -366,9 +539,9 @@ async function renderProjetos() {
     <section class="card">
       <h2>Novo projeto</h2>
       <form class="form-inline form-nova-faculdade" data-form="novo-projeto">
-        <label>Nome <input type="text" name="nome" required maxlength="120" placeholder="Ex.: Migração do ERP"></label>
+        <label>Nome <input type="text" name="nome" required maxlength="120" placeholder="Ex.: SmartFit"></label>
+        <label>Status <select name="status">${opcoesDe(STATUS_PROJETO, 'atual', { vazio: '—' })}</select></label>
         <label>Cor <input type="color" name="cor" value="#ea580c"></label>
-        <label>Status <select name="status">${opcoesDe(STATUS_PROJETO, 'trabalhando')}</select></label>
         <button class="btn btn-primario">Adicionar</button>
       </form>
     </section>`;
@@ -376,11 +549,11 @@ async function renderProjetos() {
 
 function cardProjeto(p) {
   return `
-    <section class="card projeto status-${p.status}" data-projeto="${p.id}">
+    <section class="card projeto status-${p.status ?? 'nenhum'}" data-projeto="${p.id}">
       <header class="card-topo">
-        <h2>${pontoFaculdade(p.cor)}${esc(p.nome)}</h2>
+        <h2>${pontoFaculdade(p.cor)}${esc(p.nome)} <span class="contagem-rices">${p.rices.length} RICE(s)</span></h2>
         <div class="acoes">
-          <select class="pequeno" data-status-projeto="${p.id}" title="Status do projeto">${opcoesDe(STATUS_PROJETO, p.status)}</select>
+          <select class="pequeno" data-status-projeto="${p.id}" title="Status do projeto">${opcoesDe(STATUS_PROJETO, p.status, { vazio: '—' })}</select>
           <button class="btn btn-pequeno" data-editar-projeto="${p.id}">Editar</button>
           <button class="btn btn-pequeno btn-perigo" data-excluir-projeto="${p.id}">Excluir</button>
         </div>
@@ -389,9 +562,10 @@ function cardProjeto(p) {
         ${p.rices.map(blocoRice).join('') || '<div class="vazio">Nenhum RICE ainda.</div>'}
       </div>
       <form class="form-inline" data-form="novo-rice" data-projeto-id="${p.id}">
-        <input type="text" name="nome" placeholder="Novo RICE" required maxlength="200">
-        <select class="pequeno" name="status" title="Status do RICE">${opcoesDe(STATUS_RICE, 'em_progresso')}</select>
-        <input type="text" name="comentario" placeholder="Comentário (opcional)" maxlength="5000">
+        <input type="text" name="nome" placeholder="Novo RICE (ex.: INT-01 Catraca)" required maxlength="200">
+        <select class="pequeno" name="tipo" title="Tipo">${opcoesDe(TIPOS_RICE, '', { vazio: 'Tipo' })}</select>
+        <select class="pequeno" name="status" title="Status do RICE">${opcoesDe(STATUS_RICE, 'in_progress', { vazio: 'Status' })}</select>
+        <input type="date" name="dueDate" title="Due date (opcional)" style="flex:0 0 auto">
         <button class="btn btn-primario btn-pequeno">Adicionar RICE</button>
       </form>
     </section>`;
@@ -399,7 +573,8 @@ function cardProjeto(p) {
 
 function blocoRice(r) {
   const pendentes = r.tarefas.filter((t) => t.status === 'pendente').length;
-  const aberto = estado.ricesAbertos.has(r.id) ? estado.ricesAbertos.get(r.id) : r.status !== 'concluido';
+  const aberto = estado.ricesAbertos.has(r.id) ? estado.ricesAbertos.get(r.id) : false;
+  const prazoRice = r.due_date ? textoPrazo(comoItemRice(r)) : null;
   const tarefas = r.tarefas.map((t) => {
     const prazo = textoPrazo(t);
     const concluida = t.status === 'concluida';
@@ -419,16 +594,19 @@ function blocoRice(r) {
   }).join('');
 
   return `
-    <details class="semestre rice rice-${r.status}" data-rice="${r.id}" ${aberto ? 'open' : ''}>
+    <details class="semestre rice rice-${r.status ?? 'nenhum'}" data-rice="${r.id}" ${aberto ? 'open' : ''}>
       <summary>
+        ${r.tipo ? `<span class="rice-tipo">${TIPOS_RICE[r.tipo]}</span>` : ''}
         <span class="rice-nome">${esc(r.nome)}</span>
-        <span class="badge-status">${STATUS_RICE[r.status]}</span>
-        <span class="semestre-info">${pendentes} pendente(s) · ${r.tarefas.length} tarefa(s)</span>
+        ${r.status ? `<span class="badge-status">${STATUS_RICE[r.status]}</span>` : ''}
+        <span class="semestre-info">
+          ${r.due_date ? `🎯 ${dataDeISO(r.due_date).toLocaleDateString('pt-BR')} <span class="prazo ${prazoRice.classe}">${prazoRice.texto}</span> · ` : ''}${pendentes} pendente(s) · ${r.tarefas.length} tarefa(s)
+        </span>
       </summary>
       <div class="semestre-corpo">
-        ${r.comentario ? `<div class="rice-comentario">${esc(r.comentario)}</div>` : ''}
+        ${r.descricao ? `<div class="rice-comentario">${esc(r.descricao)}</div>` : ''}
         <div class="linha-acoes">
-          <label>Status do RICE <select class="pequeno" data-status-rice="${r.id}">${opcoesDe(STATUS_RICE, r.status)}</select></label>
+          <label>Status <select class="pequeno" data-status-rice="${r.id}">${opcoesDe(STATUS_RICE, r.status, { vazio: '—' })}</select></label>
           <span class="acoes">
             <button class="btn btn-pequeno" data-editar-rice="${r.id}">Editar RICE</button>
             <button class="btn btn-leve btn-pequeno btn-perigo" data-excluir-rice="${r.id}">Excluir RICE</button>
@@ -611,7 +789,7 @@ async function renderChat(id) {
 function bolhaMensagem(m) {
   const fontes = m.previas ?? (m.anexos ?? []).map((nome) => `anexo://img/${m.agente_id}/${encodeURIComponent(nome)}`);
   const imagens = fontes.length
-    ? `<div class="msg-imagens">${fontes.map((src) => `<img src="${esc(src)}" alt="Imagem anexada" data-ampliar>`).join('')}</div>`
+    ? `<div class="msg-imagens">${fontes.map((src) => `<img src="${esc(src)}" alt="Imagem anexada" loading="lazy" decoding="async" data-ampliar>`).join('')}</div>`
     : '';
   const corpo = m.papel === 'assistant' ? renderizarMarkdown(m.conteudo) : esc(m.conteudo);
   return `<div class="msg ${m.papel}">${imagens}${corpo}<div class="msg-hora">${esc(horaDe(m.criada_em))}</div></div>`;
@@ -703,7 +881,9 @@ async function enviarMensagemChat(form) {
 function abrirModal(html) {
   modalCaixa.innerHTML = html;
   modal.classList.remove('oculto');
-  const foco = modalCaixa.querySelector('input:not([type=radio]):not([type=color]), select, textarea');
+  aplicarPosicaoModal();
+  requestAnimationFrame(aplicarPosicaoModal); // de novo depois de classes como .modal-largo mudarem a largura
+  const foco =modalCaixa.querySelector('input:not([type=radio]):not([type=color]), select, textarea');
   foco?.focus();
 }
 
@@ -726,62 +906,162 @@ function abrirEscolhaDia(data) {
     <p class="detalhe-data">📅 <span>${formatarDataLonga(data)}</span></p>
     <div class="escolha">
       <button class="btn escolha-opcao tipo-tarefa" data-escolha="atividade" data-data="${data}">
-        <b>Atividade</b><span>Tarefa, trabalho ou prova de uma matéria</span>
+        <b>Tarefa</b><span>De uma matéria, de um RICE, de uma nota ou sem vínculo</span>
       </button>
       <button class="btn escolha-opcao tipo-lembrete" data-escolha="lembrete" data-data="${data}">
         <b>🔔 Lembrete</b><span>Aviso ligado a uma faculdade, com ou sem matéria</span>
-      </button>
-      <button class="btn escolha-opcao tipo-projeto" data-escolha="tarefa-rice" data-data="${data}">
-        <b>💼 Tarefa de projeto</b><span>Entrega de um RICE de um projeto da empresa</span>
       </button>
     </div>
     <div class="modal-acoes"><span class="espaco"></span><button type="button" class="btn" data-fechar>Cancelar</button></div>`);
 }
 
-async function abrirFormularioAtividade({ data, atividade } = {}) {
-  const materias = await chamar('listarMateriasParaSelecao');
-  if (!materias.length) {
-    mostrarToast('Cadastre uma matéria antes de criar atividades.', 'aviso');
-    location.hash = '#/faculdades';
-    return;
-  }
+// ---------- Formulário único de tarefa: vínculo com matéria, RICE, nota ou nada ----------
 
-  const a = atividade ?? { tipo: 'tarefa', titulo: '', descricao: '', data: data ?? hojeISO(), hora: '', materia_id: '' };
+const VINCULOS = { materia: '🎓 Matéria', rice: '💼 RICE', nota: '📝 Nota', nenhum: 'Sem vínculo' };
+// Cada vínculo mora numa tabela: matéria → atividade, RICE → tarefa_rice, nota/nenhum → tarefa_avulsa.
+const ORIGEM_DO_VINCULO = { materia: 'atividade', rice: 'rice', nota: 'avulsa', nenhum: 'avulsa' };
 
+// Atalhos usados pelo resto do app (calendário, notas, projetos).
+function abrirFormularioAtividade({ data, atividade, materiaId, titulo, notaId } = {}) {
+  return abrirFormularioTarefa({
+    data, titulo, notaId, materiaId,
+    item: atividade, origem: atividade ? 'atividade' : undefined,
+    vinculo: atividade || materiaId ? 'materia' : undefined,
+  });
+}
+function abrirFormularioTarefaRice({ data, riceId, tarefa, titulo, notaId } = {}) {
+  return abrirFormularioTarefa({ data, titulo, notaId, riceId, item: tarefa, origem: tarefa ? 'rice' : undefined, vinculo: 'rice' });
+}
+
+function agruparOpcoes(lista, chaveGrupo, opcao) {
   const grupos = new Map();
-  for (const m of materias) {
-    const chave = `${m.faculdade_nome} · Semestre ${m.semestre_numero}`;
-    if (!grupos.has(chave)) grupos.set(chave, []);
-    grupos.get(chave).push(m);
+  for (const x of lista) {
+    const g = chaveGrupo(x);
+    if (!grupos.has(g)) grupos.set(g, []);
+    grupos.get(g).push(x);
   }
-  const opcoes = [...grupos.entries()].map(([rotulo, lista]) => `
-    <optgroup label="${esc(rotulo)}">
-      ${lista.map((m) => `<option value="${m.id}" ${m.id === a.materia_id ? 'selected' : ''}>${esc(m.nome)}${m.status === 'concluido' ? ' (concluída)' : ''}</option>`).join('')}
-    </optgroup>`).join('');
+  return [...grupos.entries()].map(([rotulo, itens]) => `<optgroup label="${esc(rotulo)}">${itens.map(opcao).join('')}</optgroup>`).join('');
+}
 
-  const tipos = Object.entries(TIPOS).map(([v, r]) => `
-    <label class="tipo-opcao tipo-${v}">
-      <input type="radio" name="tipo" value="${v}" ${v === a.tipo ? 'checked' : ''}><span>${r}</span>
-    </label>`).join('');
+async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, riceId, notaId, titulo } = {}) {
+  const [materias, rices, notas] = await Promise.all([
+    chamar('listarMateriasParaSelecao'), chamar('listarRicesParaSelecao'), chamar('listarNotasParaSelecao'),
+  ]);
+  const t = item ?? { titulo: titulo ?? '', descricao: '', data: data ?? hojeISO(), hora: '', tipo: 'tarefa' };
+  const v = vinculo
+    ?? (origem === 'avulsa' ? (t.nota_id ? 'nota' : 'nenhum') : null)
+    ?? (notaId ? 'nota' : null)
+    ?? estado.ultimoVinculo ?? 'materia';
+  const notaOrigem = notaId ?? t.nota_id ?? '';
+  const materiaSel = Number(materiaId ?? t.materia_id) || null;
+  const riceSel = Number(riceId ?? t.rice_id) || null;
+  const notaSel = Number(v === 'nota' ? (t.nota_id ?? notaId) : null) || null;
 
-  abrirModal(`
-    <h2>${a.id ? 'Editar atividade' : 'Nova atividade'}</h2>
-    <form data-form="atividade" data-id="${a.id ?? ''}">
+  const segmentos = Object.entries(VINCULOS).map(([chave, rotulo]) => `
+    <label class="vinculo-opcao"><input type="radio" name="vinculo" value="${chave}" ${chave === v ? 'checked' : ''}><span>${rotulo}</span></label>`).join('');
+  const tipos = Object.entries(TIPOS).map(([valor, r]) => `
+    <label class="tipo-opcao tipo-${valor}"><input type="radio" name="tipo" value="${valor}" ${valor === (t.tipo ?? 'tarefa') ? 'checked' : ''}><span>${r}</span></label>`).join('');
+  const semItens = (texto, rota, botao) => `<p class="vinculo-vazio">${texto} <a href="${rota}" data-fechar>${botao}</a></p>`;
+
+  const painel = {
+    materia: materias.length ? `
       <div class="tipos">${tipos}</div>
-      <label>Título <input type="text" name="titulo" required maxlength="200" value="${esc(a.titulo)}" placeholder="Ex.: Lista de exercícios 3"></label>
       <label>Matéria
         <select name="materiaId" required>
           <option value="">Selecione…</option>
-          ${opcoes}
+          ${agruparOpcoes(materias, (m) => `${m.faculdade_nome} · Semestre ${m.semestre_numero}`,
+            (m) => `<option value="${m.id}" ${m.id === materiaSel ? 'selected' : ''}>${esc(m.nome)}${m.status === 'concluido' ? ' (concluída)' : ''}</option>`)}
+        </select>
+      </label>` : semItens('Nenhuma matéria cadastrada ainda.', '#/faculdades', 'Cadastrar matérias'),
+    rice: rices.length ? `
+      <label>RICE
+        <select name="riceId" required>
+          <option value="">Selecione…</option>
+          ${agruparOpcoes(rices, (r) => r.projeto_nome,
+            (r) => `<option value="${r.id}" ${r.id === riceSel ? 'selected' : ''}>${esc(rotuloRice(r))}${r.status ? ` (${STATUS_RICE[r.status]})` : ''}</option>`)}
+        </select>
+      </label>` : semItens('Nenhum RICE cadastrado ainda.', '#/projetos', 'Criar projeto'),
+    nota: notas.length ? `
+      <label>Nota
+        <select name="notaSel" required>
+          <option value="">Selecione…</option>
+          ${agruparOpcoes(notas, (n) => `${n.colecao_emoji ?? ''} ${n.colecao_nome}`.trim(),
+            (n) => `<option value="${n.id}" ${n.id === notaSel ? 'selected' : ''}>${esc(n.titulo)}</option>`)}
         </select>
       </label>
-      <div class="linha">
-        <label>Data <input type="date" name="data" required value="${esc(a.data)}"></label>
-        <label>Hora (opcional) <input type="time" name="hora" value="${esc(a.hora ?? '')}"></label>
+      <p class="dica-form">A tarefa aparece no painel "Tarefas desta nota", no calendário e em Tarefas.</p>` : semItens('Nenhuma nota criada ainda.', '#/notas', 'Ir para Notas'),
+    nenhum: '<p class="dica-form">Tarefa solta, sem matéria, RICE ou nota. Aparece no calendário e em Tarefas.</p>',
+  };
+
+  abrirModal(`
+    <h2>${t.id ? 'Editar tarefa' : 'Nova tarefa'}</h2>
+    <form data-form="tarefa" data-id="${t.id ?? ''}" data-origem="${t.id ? origem : ''}">
+      <input type="hidden" name="notaOrigem" value="${esc(notaOrigem)}">
+      ${notaId && !item ? '<p class="dica-form">📝 Criada a partir de uma nota: ela aparece no painel de tarefas da nota.</p>' : ''}
+      <label>Título <input type="text" name="titulo" required maxlength="200" value="${esc(t.titulo)}" placeholder="Ex.: Lista de exercícios 3"></label>
+      <div class="vinculo-campo">
+        <span class="vinculo-rotulo">Vincular a</span>
+        <div class="vinculo-segmentos" role="radiogroup">${segmentos}</div>
       </div>
-      <label>Descrição <textarea name="descricao" rows="4" maxlength="5000" placeholder="Detalhes, link da atividade, capítulos…">${esc(a.descricao ?? '')}</textarea></label>
-      ${rodapeModal()}
+      ${Object.entries(painel).map(([chave, html]) => `<div class="vinculo-painel" data-painel="${chave}">${html}</div>`).join('')}
+      <div class="linha">
+        <label>Data <input type="date" name="data" required value="${esc(t.data)}"></label>
+        <label>Hora (opcional) <input type="time" name="hora" value="${esc(t.hora ?? '')}"></label>
+      </div>
+      <label>Descrição <textarea name="descricao" rows="3" maxlength="5000" placeholder="Detalhes, links, capítulos…">${esc(t.descricao ?? '')}</textarea></label>
+      ${t.id && origem ? '<p class="dica-form dica-mover" hidden>Ao salvar, a tarefa muda de vínculo (o histórico de conclusão é mantido).</p>' : ''}
+      ${rodapeModal(t.id ? 'Salvar' : 'Criar tarefa')}
     </form>`);
+  mostrarPainelVinculo(modalCaixa.querySelector('form[data-form="tarefa"]'));
+  modalCaixa.querySelector('input[name="titulo"]')?.focus();
+}
+
+// Mostra só o painel do vínculo escolhido; campos escondidos ficam desabilitados (não validam nem são enviados).
+function mostrarPainelVinculo(form) {
+  if (!form) return;
+  const v = form.elements.vinculo.value;
+  form.querySelectorAll('.vinculo-painel').forEach((p) => {
+    const ativo = p.dataset.painel === v;
+    p.hidden = !ativo;
+    p.querySelectorAll('input, select, textarea').forEach((campo) => { campo.disabled = !ativo; });
+  });
+  const aviso = form.querySelector('.dica-mover');
+  if (aviso) aviso.hidden = ORIGEM_DO_VINCULO[v] === form.dataset.origem;
+}
+
+async function abrirDetalheTarefaAvulsa(id) {
+  const t = await chamar('obterTarefaAvulsa', id);
+  const prazo = textoPrazo(t);
+  const novoStatus = t.status === 'pendente' ? 'concluida' : 'pendente';
+  abrirModal(`
+    <div class="detalhe tipo-avulsa ${t.status === 'concluida' ? 'concluida' : ''}">
+      <div><span class="badge tipo-avulsa">${t.nota_id ? 'Tarefa da nota' : 'Tarefa avulsa'}</span></div>
+      <h2>${esc(t.titulo)}</h2>
+      <p class="detalhe-materia">
+        ${t.nota_id
+          ? `<span>📝 ${esc(t.colecao_emoji ?? '')} <b>${esc(t.nota_titulo)}</b></span> <button type="button" class="btn btn-pequeno" data-abrir-nota-tarefa="${t.nota_id}">Abrir nota</button>`
+          : '<span>Sem vínculo</span>'}
+      </p>
+      <p class="detalhe-data">📅 <span>${formatarDataLonga(t.data)}${t.hora ? ` às ${esc(t.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
+      ${t.descricao ? `<div class="detalhe-descricao">${esc(t.descricao)}</div>` : ''}
+      <div class="modal-acoes">
+        <button class="btn btn-perigo" data-avulsa-excluir="${t.id}">Excluir</button>
+        <span class="espaco"></span>
+        <button class="btn" data-avulsa-editar="${t.id}">Editar</button>
+        <button class="btn btn-primario" data-avulsa-status="${t.id}" data-novo-status="${novoStatus}">
+          ${t.status === 'pendente' ? 'Marcar como concluída' : 'Reabrir'}
+        </button>
+      </div>
+    </div>`);
+}
+
+function chipTarefaAvulsa(t) {
+  return `
+    <button class="chip tipo-avulsa ${t.status === 'concluida' ? 'concluida' : ''}" data-tarefa-avulsa="${t.id}"
+            title="${t.nota_id ? `Nota ${esc(t.nota_titulo)}` : 'Tarefa avulsa'}: ${esc(t.titulo)}">
+      ${pontoFaculdade(null)}
+      <span class="chip-texto">${t.hora ? `<b>${esc(t.hora)}</b> ` : ''}${t.nota_id ? '📝 ' : ''}${esc(t.titulo)}</span>
+    </button>`;
 }
 
 async function abrirDetalhe(id) {
@@ -897,8 +1177,8 @@ function abrirFormularioProjeto(p) {
     <form data-form="projeto" data-id="${p.id}">
       <label>Nome <input type="text" name="nome" required maxlength="120" value="${esc(p.nome)}"></label>
       <div class="linha">
+        <label>Status <select name="status">${opcoesDe(STATUS_PROJETO, p.status, { vazio: '—' })}</select></label>
         <label>Cor <input type="color" name="cor" value="${esc(p.cor)}"></label>
-        <label>Status <select name="status">${opcoesDe(STATUS_PROJETO, p.status)}</select></label>
       </div>
       ${rodapeModal()}
     </form>`);
@@ -909,47 +1189,13 @@ function abrirFormularioRice(r) {
     <h2>Editar RICE</h2>
     <form data-form="rice" data-id="${r.id}">
       <label>Nome <input type="text" name="nome" required maxlength="200" value="${esc(r.nome)}"></label>
-      <label>Status <select name="status">${opcoesDe(STATUS_RICE, r.status)}</select></label>
-      <label>Comentário <textarea name="comentario" rows="5" maxlength="5000" placeholder="Andamento, motivo do bloqueio, próximos passos…">${esc(r.comentario ?? '')}</textarea></label>
-      ${rodapeModal()}
-    </form>`);
-}
-
-async function abrirFormularioTarefaRice({ data, riceId, tarefa } = {}) {
-  const rices = await chamar('listarRicesParaSelecao');
-  if (!rices.length) {
-    mostrarToast('Crie um projeto com pelo menos um RICE antes de adicionar tarefas.', 'aviso');
-    fecharModal();
-    location.hash = '#/projetos';
-    return;
-  }
-  const t = tarefa ?? { titulo: '', descricao: '', data: data ?? hojeISO(), hora: '', rice_id: riceId ?? null };
-
-  const grupos = new Map();
-  for (const r of rices) {
-    if (!grupos.has(r.projeto_nome)) grupos.set(r.projeto_nome, []);
-    grupos.get(r.projeto_nome).push(r);
-  }
-  const opcoes = [...grupos.entries()].map(([projeto, lista]) => `
-    <optgroup label="${esc(projeto)}">
-      ${lista.map((r) => `<option value="${r.id}" ${r.id === Number(t.rice_id) ? 'selected' : ''}>${esc(r.nome)} (${STATUS_RICE[r.status]})</option>`).join('')}
-    </optgroup>`).join('');
-
-  abrirModal(`
-    <h2>${t.id ? 'Editar tarefa do projeto' : 'Nova tarefa de projeto'}</h2>
-    <form data-form="tarefa-rice" data-id="${t.id ?? ''}">
-      <label>Título <input type="text" name="titulo" required maxlength="200" value="${esc(t.titulo)}" placeholder="Ex.: Validar layout com o cliente"></label>
-      <label>RICE
-        <select name="riceId" required>
-          <option value="">Selecione…</option>
-          ${opcoes}
-        </select>
-      </label>
       <div class="linha">
-        <label>Data de entrega <input type="date" name="data" required value="${esc(t.data)}"></label>
-        <label>Hora (opcional) <input type="time" name="hora" value="${esc(t.hora ?? '')}"></label>
+        <label>Tipo <select name="tipo">${opcoesDe(TIPOS_RICE, r.tipo, { vazio: '—' })}</select></label>
+        <label>Status <select name="status">${opcoesDe(STATUS_RICE, r.status, { vazio: '—' })}</select></label>
+        <label>Due date <input type="date" name="dueDate" value="${esc(r.due_date ?? '')}"></label>
       </div>
-      <label>Descrição <textarea name="descricao" rows="4" maxlength="5000" placeholder="Detalhes, links, responsáveis…">${esc(t.descricao ?? '')}</textarea></label>
+      <label>Descrição <textarea name="descricao" rows="5" maxlength="5000" placeholder="Andamento, motivo do bloqueio, próximos passos…">${esc(r.descricao ?? '')}</textarea></label>
+      <p class="dica-form">Com due date preenchido, o RICE aparece no calendário e em Tarefas.</p>
       ${rodapeModal()}
     </form>`);
 }
@@ -964,7 +1210,7 @@ async function abrirDetalheTarefaRice(id) {
       <h2>${esc(t.titulo)}</h2>
       <p class="detalhe-materia">
         ${pontoFaculdade(t.projeto_cor)}
-        <span>${esc(t.projeto_nome)} · RICE <b>${esc(t.rice_nome)}</b> (${STATUS_RICE[t.rice_status]})</span>
+        <span>${esc(t.projeto_nome)} · RICE <b>${esc(rotuloRice({ tipo: t.rice_tipo, nome: t.rice_nome }))}</b>${t.rice_status ? ` (${STATUS_RICE[t.rice_status]})` : ''}</span>
       </p>
       <p class="detalhe-data">📅 <span>${formatarDataLonga(t.data)}${t.hora ? ` às ${esc(t.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
       ${t.descricao ? `<div class="detalhe-descricao">${esc(t.descricao)}</div>` : ''}
@@ -1011,8 +1257,25 @@ conteudo.addEventListener('click', async (e) => {
   const alvo = e.target;
   if (alvo.closest('a[href^="#"]')) return;
 
+  const concluirItem = alvo.closest('[data-concluir-item]');
+  if (concluirItem) return concluirItemTarefa(concluirItem);
+  const irDia = alvo.closest('[data-ir-dia]');
+  if (irDia) {
+    const dia = document.getElementById(`dia-${irDia.dataset.irDia}`);
+    dia?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    dia?.classList.add('destaque');
+    setTimeout(() => dia?.classList.remove('destaque'), 1200);
+    return;
+  }
+
+  const chipRicePrazo = alvo.closest('[data-rice-prazo]');
+  if (chipRicePrazo && !alvo.closest('.check')) return abrirFormularioRice(await chamar('obterRice', Number(chipRicePrazo.dataset.ricePrazo)));
+
   const chipRice = alvo.closest('[data-tarefa-rice]');
   if (chipRice && !alvo.closest('.check')) return abrirDetalheTarefaRice(Number(chipRice.dataset.tarefaRice));
+
+  const chipAvulsa = alvo.closest('[data-tarefa-avulsa]');
+  if (chipAvulsa && !alvo.closest('.check')) return abrirDetalheTarefaAvulsa(Number(chipAvulsa.dataset.tarefaAvulsa));
 
   const chip = alvo.closest('[data-atividade]');
   if (chip && !alvo.closest('.check')) return abrirDetalhe(Number(chip.dataset.atividade));
@@ -1054,8 +1317,9 @@ conteudo.addEventListener('click', async (e) => {
   }
   if (acao === 'alternar-concluidas') {
     estado.mostrarConcluidas = !estado.mostrarConcluidas;
-    return renderProximas();
+    return renderTarefas();
   }
+  if (acao === 'reagendar-atrasadas') return reagendarAtrasadas();
   if (acao === 'abrir-pasta-banco') return window.api.abrirPastaBanco();
   if (acao === 'novo-chat') return abrirFormularioAgente();
   if (acao === 'guia-chat') return abrirGuiaChat();
@@ -1164,11 +1428,11 @@ conteudo.addEventListener('change', async (e) => {
   const alvo = e.target;
   if (alvo.dataset.concluir) {
     await chamar('definirStatusAtividade', { id: Number(alvo.dataset.concluir), status: alvo.checked ? 'concluida' : 'pendente' });
-    return renderProximas();
+    return renderizar();
   }
   if (alvo.dataset.concluirLembrete) {
     await chamar('definirStatusLembrete', { id: Number(alvo.dataset.concluirLembrete), status: alvo.checked ? 'concluida' : 'pendente' });
-    return renderProximas();
+    return renderizar();
   }
   if (alvo.dataset.statusSemestre) {
     await chamar('definirStatusSemestre', { id: Number(alvo.dataset.statusSemestre), status: alvo.value });
@@ -1180,6 +1444,10 @@ conteudo.addEventListener('change', async (e) => {
   }
   if (alvo.dataset.concluirTarefaRice) {
     await chamar('definirStatusTarefaRice', { id: Number(alvo.dataset.concluirTarefaRice), status: alvo.checked ? 'concluida' : 'pendente' });
+    return renderizar();
+  }
+  if (alvo.dataset.concluirRice) {
+    await chamar('definirStatusRice', { id: Number(alvo.dataset.concluirRice), status: alvo.checked ? 'completed' : 'in_progress' });
     return renderizar();
   }
   if (alvo.dataset.statusProjeto) {
@@ -1218,7 +1486,7 @@ conteudo.addEventListener('submit', async (e) => {
   if (form.dataset.form === 'novo-rice') {
     const novoId = await chamar('criarRice', { projetoId: Number(form.dataset.projetoId), ...dados });
     estado.ricesAbertos.set(novoId, true);
-    mostrarToast('RICE adicionado.', 'ok');
+    mostrarToast(dados.dueDate ? 'RICE adicionado. O due date já está no calendário.' : 'RICE adicionado.', 'ok');
     return renderProjetos();
   }
   if (form.dataset.form === 'nova-tarefa-rice') {
@@ -1283,18 +1551,88 @@ conteudo.addEventListener('toggle', (e) => {
   if (det) estado.semestresAbertos.set(Number(det.dataset.semestre), det.open);
   const rice = e.target.closest?.('[data-rice]');
   if (rice) estado.ricesAbertos.set(Number(rice.dataset.rice), rice.open);
+  if (e.target.matches?.('[data-depois]')) estado.tarefasDepoisAberto = e.target.open;
 }, true);
 
 // ---------- Eventos: modal ----------
 
+// Só fecha se o clique começou E terminou no fundo (selecionar texto e soltar fora não fecha).
+let cliqueComecouNoFundo = false;
+modal.addEventListener('pointerdown', (e) => { cliqueComecouNoFundo = e.target === modal; });
 modal.addEventListener('click', (e) => {
-  if (e.target === modal) fecharModal();
+  if (e.target === modal && cliqueComecouNoFundo && !arrasteModal.acabouDeArrastar) fecharModal();
+});
+
+// ---------- Arrastar a janela (modal) ----------
+// Pega pelo título (h2), pela alça no topo ou pelas bordas vazias da caixa.
+// A posição fica guardada enquanto o app estiver aberto; duplo clique no título recentraliza.
+const arrasteModal = { x: 0, y: 0, ativo: null, acabouDeArrastar: false };
+
+function aplicarPosicaoModal() {
+  // Mantém pelo menos uma faixa da caixa dentro da janela, para nunca "perder" o modal.
+  modalCaixa.style.translate = '0px 0px';
+  const r = modalCaixa.getBoundingClientRect();
+  const margem = 60;
+  const minX = margem - r.right, maxX = window.innerWidth - margem - r.left;
+  const minY = -r.top, maxY = window.innerHeight - 50 - r.top;
+  arrasteModal.x = Math.min(maxX, Math.max(minX, arrasteModal.x));
+  arrasteModal.y = Math.min(maxY, Math.max(minY, arrasteModal.y));
+  modalCaixa.style.translate = `${arrasteModal.x}px ${arrasteModal.y}px`;
+}
+
+function podeArrastarDe(alvo) {
+  if (alvo === modalCaixa) return true;
+  if (alvo.closest('input, select, textarea, button, a, label, [contenteditable="true"], img')) return false;
+  if (alvo.matches('.detalhe, .nuvem-janela, form')) return true; // espaço vazio da caixa
+  return !!alvo.closest('h2');
+}
+
+modalCaixa.addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !podeArrastarDe(e.target)) return;
+  // Clique na barra de rolagem da própria caixa não arrasta.
+  if (e.target === modalCaixa && e.offsetX > modalCaixa.clientWidth) return;
+  e.preventDefault();
+  arrasteModal.ativo = { px: e.clientX, py: e.clientY, x0: arrasteModal.x, y0: arrasteModal.y, moveu: false };
+  modalCaixa.setPointerCapture(e.pointerId);
+  modal.classList.add('arrastando');
+});
+modalCaixa.addEventListener('pointermove', (e) => {
+  const a = arrasteModal.ativo;
+  if (!a) return;
+  const dx = e.clientX - a.px, dy = e.clientY - a.py;
+  if (!a.moveu && Math.abs(dx) + Math.abs(dy) < 3) return;
+  a.moveu = true;
+  arrasteModal.x = a.x0 + dx;
+  arrasteModal.y = a.y0 + dy;
+  modalCaixa.style.translate = `${arrasteModal.x}px ${arrasteModal.y}px`;
+});
+function soltarModal() {
+  if (!arrasteModal.ativo) return;
+  const moveu = arrasteModal.ativo.moveu;
+  arrasteModal.ativo = null;
+  modal.classList.remove('arrastando');
+  if (moveu) {
+    aplicarPosicaoModal();
+    arrasteModal.acabouDeArrastar = true;
+    setTimeout(() => { arrasteModal.acabouDeArrastar = false; }, 0);
+  }
+}
+modalCaixa.addEventListener('pointerup', soltarModal);
+modalCaixa.addEventListener('pointercancel', soltarModal);
+modalCaixa.addEventListener('dblclick', (e) => {
+  if (!podeArrastarDe(e.target)) return;
+  arrasteModal.x = 0; arrasteModal.y = 0;
+  modalCaixa.style.translate = '0px 0px';
+});
+window.addEventListener('resize', () => {
+  if (!modal.classList.contains('oculto')) aplicarPosicaoModal();
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !modal.classList.contains('oculto')) fecharModal();
 });
 
 modalCaixa.addEventListener('change', (e) => {
+  if (e.target.name === 'vinculo') return mostrarPainelVinculo(e.target.form);
   if (e.target.name === 'faculdadeId' && e.target.form?.dataset.form === 'lembrete') {
     e.target.form.elements.materiaId.innerHTML = opcoesMateriasDaFaculdade(estado.materiasCache ?? [], e.target.value, null);
   }
@@ -1325,6 +1663,36 @@ modalCaixa.addEventListener('click', async (e) => {
     await chamar('definirStatusTarefaRice', { id: Number(statusTarefaRice.dataset.tarefaRiceStatus), status: statusTarefaRice.dataset.novoStatus });
     fecharModal();
     return renderizar();
+  }
+
+  const editarAvulsa = alvo.closest('[data-avulsa-editar]');
+  if (editarAvulsa) {
+    const t = await chamar('obterTarefaAvulsa', Number(editarAvulsa.dataset.avulsaEditar));
+    return abrirFormularioTarefa({ item: t, origem: 'avulsa' });
+  }
+  const excluirAvulsa = alvo.closest('[data-avulsa-excluir]');
+  if (excluirAvulsa) {
+    if (!confirm('Excluir esta tarefa?')) return;
+    await chamar('excluirTarefaAvulsa', Number(excluirAvulsa.dataset.avulsaExcluir));
+    mostrarToast('Tarefa excluída.', 'ok');
+    fecharModal();
+    return renderizar();
+  }
+  const statusAvulsa = alvo.closest('[data-avulsa-status]');
+  if (statusAvulsa) {
+    await chamar('definirStatusTarefaAvulsa', { id: Number(statusAvulsa.dataset.avulsaStatus), status: statusAvulsa.dataset.novoStatus });
+    fecharModal();
+    return renderizar();
+  }
+  const abrirNota = alvo.closest('[data-abrir-nota-tarefa]');
+  if (abrirNota) {
+    fecharModal();
+    N.notaId = Number(abrirNota.dataset.abrirNotaTarefa);
+    N.filtro = 'todas';
+    N.busca = '';
+    if (location.hash === '#/notas') return renderizar();
+    location.hash = '#/notas';
+    return;
   }
 
   const editar = alvo.closest('[data-detalhe-editar]');
@@ -1391,9 +1759,46 @@ modalCaixa.addEventListener('submit', async (e) => {
     case 'projeto':
       await chamar('atualizarProjeto', { id, ...dados });
       break;
+    case 'colecao': {
+      const novoId = await chamar(id ? 'atualizarColecao' : 'criarColecao', { id, ...dados });
+      if (!id) N.filtro = `c:${novoId}`;
+      break;
+    }
     case 'rice':
       await chamar('atualizarRice', { id, ...dados });
+      mostrarToast(dados.dueDate ? 'RICE salvo. O due date está no calendário.' : 'RICE salvo.', 'ok');
       break;
+    case 'tarefa': {
+      const vinculo = dados.vinculo;
+      const destino = ORIGEM_DO_VINCULO[vinculo];
+      const origemAtual = form.dataset.origem || null;
+      const payload = {
+        titulo: dados.titulo, descricao: dados.descricao, data: dados.data, hora: dados.hora,
+        tipo: dados.tipo, materiaId: dados.materiaId, riceId: dados.riceId,
+        notaId: vinculo === 'nota' ? dados.notaSel : vinculo === 'nenhum' ? null : (dados.notaOrigem || null),
+      };
+      if ((vinculo === 'materia' && !dados.materiaId) || (vinculo === 'rice' && !dados.riceId) || (vinculo === 'nota' && !dados.notaSel)) {
+        return mostrarToast(`Escolha ${vinculo === 'materia' ? 'uma matéria' : vinculo === 'rice' ? 'um RICE' : 'uma nota'} ou mude o vínculo.`, 'aviso');
+      }
+      const metodos = {
+        atividade: ['criarAtividade', 'atualizarAtividade'],
+        rice: ['criarTarefaRice', 'atualizarTarefaRice'],
+        avulsa: ['criarTarefaAvulsa', 'atualizarTarefaAvulsa'],
+      }[destino];
+      if (!id) {
+        await chamar(metodos[0], payload);
+        estado.ultimoVinculo = vinculo;
+      } else if (origemAtual === destino) {
+        await chamar(metodos[1], { id, ...payload });
+      } else {
+        await chamar('moverTarefa', { origem: origemAtual, id, destino, ...payload });
+      }
+      const data = dataDeISO(dados.data);
+      estado.ano = data.getFullYear();
+      estado.mes = data.getMonth();
+      mostrarToast('Tarefa salva.', 'ok');
+      break;
+    }
     case 'tarefa-rice': {
       await chamar(id ? 'atualizarTarefaRice' : 'criarTarefaRice', { id, ...dados });
       const data = dataDeISO(dados.data);
@@ -1432,4 +1837,5 @@ document.querySelector('.tema-seletor').addEventListener('click', (e) => {
 });
 aplicarTema(localStorage.getItem('tema') ?? 'system');
 window.addEventListener('hashchange', renderizar);
-renderizar();
+// Espera os outros scripts (notas.js) carregarem antes do primeiro desenho.
+document.addEventListener('DOMContentLoaded', renderizar);

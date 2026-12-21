@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: https://*.supabase.co; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Agenda">
+<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<title>Agenda das Faculdades</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png?v=1">
+<link rel="icon" href="icons/icon-192.png?v=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Login -->
+  <section id="telaLogin" class="login" hidden>
+    <div class="logo">📚</div>
+    <h1>Agenda das Faculdades</h1>
+    <p>Entre com a mesma conta do computador (a do Minhas Finanças).</p>
+    <form id="formLogin" autocomplete="on">
+      <input class="entrada" id="lEmail" type="email" placeholder="E-mail" autocomplete="email" inputmode="email" required>
+      <input class="entrada" id="lSenha" type="password" placeholder="Senha" autocomplete="current-password" minlength="6" required>
+      <button class="botao" id="lBotao" type="submit">Entrar</button>
+    </form>
+    <p class="login-rodape">🔒 Seus dados ficam na sua conta e só você tem acesso a eles.<br>Dica: no Safari, toque em Compartilhar → "Adicionar à Tela de Início".</p>
+  </section>
+
+  <!-- App -->
+  <section id="telaApp" hidden>
+    <main id="conteudo" class="conteudo"></main>
+    <button class="fab" id="fab" aria-label="Nova tarefa">+</button>
+    <nav class="abas" id="abas">
+      <button data-aba="tarefas" class="ativa"><b>☑️</b>Tarefas</button>
+      <button data-aba="agenda"><b>🗓️</b>Agenda</button>
+      <button data-aba="notas"><b>🗒️</b>Notas</button>
+      <button data-aba="projetos"><b>💼</b>Projetos</button>
+      <button data-aba="mais"><b>⚙️</b>Mais</button>
+    </nav>
+  </section>
+
+  <div class="fundo-sheet" id="fundoSheet" hidden></div>
+  <div class="sheet" id="sheet" hidden></div>
+  <div class="toast" id="toast" hidden></div>
+  <input type="file" id="arquivoImagem" accept="image/*" multiple hidden>
+
+  <script src="config.js"></script>
+  <script src="vendor/supabase.js"></script>
+  <script src="dados.js"></script>
+  <script src="app.js"></script>
+  <script src="notas.js"></script>
+  <script src="projetos.js"></script>
+</body>
+</html>

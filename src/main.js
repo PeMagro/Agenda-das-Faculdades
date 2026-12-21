@@ -1,13 +1,18 @@
-const { app, BrowserWindow, ipcMain, Menu, shell, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, protocol, net, session, safeStorage } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const { Banco } = require('./db');
+const { Nuvem } = require('./nuvem');
+const CONFIG_NUVEM = require('./nuvem-config.json');
 
 let banco;
 let janela;
+let nuvem;
+// Endereço do app do celular (mostrado na janela de sincronização).
+const LINK_CELULAR = 'https://agenda-faculdades.pvomagro.workers.dev';
 
 // AGENDA_DADOS permite rodar uma cópia isolada (testes) sem tocar no banco real.
 app.setPath('userData', process.env.AGENDA_DADOS || path.join(app.getPath('appData'), 'agenda-faculdades'));
@@ -16,6 +21,7 @@ const CAMINHO_BANCO = path.join(app.getPath('userData'), 'agenda.db');
 // Pasta vazia usada como diretório de trabalho do Claude Code, pra ele não enxergar projetos do usuário.
 const PASTA_CLAUDE = path.join(app.getPath('userData'), 'claude-cwd');
 const PASTA_ANEXOS = path.join(app.getPath('userData'), 'anexos');
+const PASTA_IMAGENS_NOTAS = path.join(app.getPath('userData'), 'anexos-notas');
 
 protocol.registerSchemesAsPrivileged([{ scheme: 'anexo', privileges: { standard: true, secure: true } }]);
 
@@ -45,13 +51,34 @@ function criarJanela() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      // Ferramentas de desenvolvedor só ao rodar pela pasta do projeto, nunca no app instalado.
+      devTools: !app.isPackaged,
+      spellcheck: true,
     },
   });
 
   janela.loadFile(path.join(__dirname, 'renderer', 'index.html'));
 
+  // Antes de fechar, deixa a tela terminar de salvar a nota em edição (o salvamento automático espera 0,5 s).
+  let podeFechar = false;
+  janela.on('close', (evento) => {
+    if (podeFechar) return;
+    evento.preventDefault();
+    const fechar = () => { podeFechar = true; janela?.close(); };
+    const limite = setTimeout(fechar, 6000);
+    janela.webContents
+      .executeJavaScript('typeof salvarNotaAgora === "function" ? salvarNotaAgora() : null')
+      .catch(() => {})
+      // Última sincronização, para o celular já ver o que acabou de ser feito (no máximo 5 s).
+      .then(() => Promise.race([nuvem?.sincronizar(), new Promise((r) => setTimeout(r, 5000))]))
+      .catch(() => {})
+      .finally(() => { clearTimeout(limite); fechar(); });
+  });
+
   janela.webContents.on('before-input-event', (evento, entrada) => {
-    if (entrada.type === 'keyDown' && entrada.key === 'F12') janela.webContents.toggleDevTools();
+    if (!app.isPackaged && entrada.type === 'keyDown' && entrada.key === 'F12') janela.webContents.toggleDevTools();
+    // F5 recarrega a tela: aplica mudanças de interface sem fechar o app.
+    if (entrada.type === 'keyDown' && entrada.key === 'F5') janela.webContents.reload();
   });
 
   janela.webContents.on('will-navigate', (evento, url) => {
@@ -77,14 +104,43 @@ function responder(fn) {
   };
 }
 
+// Só estes métodos do banco podem ser chamados pela tela. Método novo usado no renderer precisa entrar aqui.
+// (fechar, definirSessaoAgente, adicionarMensagem e afins ficam só no processo principal.)
+const METODOS_TELA = new Set([
+  'listarEstrutura', 'listarFaculdades', 'criarFaculdade', 'atualizarFaculdade', 'excluirFaculdade',
+  'criarSemestre', 'definirStatusSemestre', 'excluirSemestre',
+  'listarMateriasParaSelecao', 'criarMateria', 'atualizarMateria', 'definirStatusMateria', 'excluirMateria',
+  'listarAtividades', 'listarPendentes', 'listarConcluidasRecentes', 'obterAtividade', 'criarAtividade',
+  'atualizarAtividade', 'definirStatusAtividade', 'excluirAtividade',
+  'listarLembretes', 'listarLembretesPendentes', 'obterLembrete', 'criarLembrete', 'atualizarLembrete',
+  'definirStatusLembrete', 'excluirLembrete',
+  'listarEstruturaProjetos', 'listarProjetos', 'obterProjeto', 'criarProjeto', 'atualizarProjeto',
+  'definirStatusProjeto', 'excluirProjeto',
+  'listarRicesParaSelecao', 'obterRice', 'criarRice', 'atualizarRice', 'definirStatusRice', 'excluirRice',
+  'listarRicesComPrazo', 'listarRicesPendentesComPrazo', 'listarRicesConcluidosComPrazo', 'reagendarItens',
+  'listarTarefasRice', 'listarTarefasRicePendentes', 'listarTarefasRiceConcluidasRecentes', 'obterTarefaRice',
+  'criarTarefaRice', 'atualizarTarefaRice', 'definirStatusTarefaRice', 'excluirTarefaRice',
+  'listarColecoes', 'criarColecao', 'atualizarColecao', 'excluirColecao',
+  'listarNotas', 'criarNota', 'atualizarNota', 'definirFixadaNota', 'excluirNota', 'listarTarefasDaNota',
+  'listarNotasParaSelecao',
+  'listarTarefasAvulsas', 'listarTarefasAvulsasPendentes', 'listarTarefasAvulsasConcluidasRecentes', 'obterTarefaAvulsa',
+  'criarTarefaAvulsa', 'atualizarTarefaAvulsa', 'definirStatusTarefaAvulsa', 'excluirTarefaAvulsa', 'moverTarefa',
+  'listarAgentes', 'obterAgente', 'criarAgente', 'atualizarAgente', 'excluirAgente',
+  'listarMensagens', 'limparMensagens',
+]);
+
 ipcMain.handle('banco', responder((metodo, args) => {
-  if (typeof metodo !== 'string' || metodo.startsWith('_') || typeof banco?.[metodo] !== 'function') {
+  if (!METODOS_TELA.has(metodo) || typeof banco?.[metodo] !== 'function') {
     throw new Error('Operação inválida.');
   }
   const resultado = banco[metodo](args);
   if (metodo === 'excluirAgente' || metodo === 'limparMensagens') {
     fs.rmSync(path.join(PASTA_ANEXOS, String(Number(args))), { recursive: true, force: true });
   }
+  if (metodo === 'excluirNota') fs.rmSync(path.join(PASTA_IMAGENS_NOTAS, String(Number(args))), { recursive: true, force: true });
+  if (metodo === 'excluirColecao') limparImagensNotas({ soPastasOrfas: true });
+  // Qualquer alteração sobe para a nuvem alguns segundos depois (se houver conta conectada).
+  if (!/^(listar|obter)/.test(metodo)) nuvem?.agendar();
   return resultado;
 }));
 
@@ -192,24 +248,64 @@ function validarImagens(imagens) {
   });
 }
 
-function salvarImagens(agenteId, imagens) {
+// Gravação assíncrona: imagens grandes não travam a janela.
+async function salvarImagens(agenteId, imagens) {
   if (!imagens.length) return [];
   const pasta = path.join(PASTA_ANEXOS, String(agenteId));
-  fs.mkdirSync(pasta, { recursive: true });
-  return imagens.map(({ tipo, bytes }) => {
+  await fs.promises.mkdir(pasta, { recursive: true });
+  return Promise.all(imagens.map(async ({ tipo, bytes }) => {
     const nome = `${randomUUID()}.${TIPOS_IMAGEM[tipo]}`;
-    fs.writeFileSync(path.join(pasta, nome), bytes);
+    await fs.promises.writeFile(path.join(pasta, nome), bytes);
     return nome;
-  });
+  }));
 }
 
+// anexo://img/<agente>/<arquivo> (chat) e anexo://nota/<nota>/<arquivo> (imagens das notas).
 function servirAnexo(requisicao) {
   const { hostname, pathname } = new URL(requisicao.url);
-  const [agenteId, nome] = decodeURIComponent(pathname).replace(/^\//, '').split('/');
-  if (hostname !== 'img' || !/^\d+$/.test(agenteId ?? '') || !RE_ANEXO.test(nome ?? '')) {
+  const [dono, nome] = decodeURIComponent(pathname).replace(/^\//, '').split('/');
+  const pasta = { img: PASTA_ANEXOS, nota: PASTA_IMAGENS_NOTAS }[hostname];
+  if (!pasta || !/^\d+$/.test(dono ?? '') || !RE_ANEXO.test(nome ?? '')) {
     return new Response('Não encontrado', { status: 404 });
   }
-  return net.fetch(pathToFileURL(path.join(PASTA_ANEXOS, agenteId, nome)).toString());
+  return net.fetch(pathToFileURL(path.join(pasta, dono, nome)).toString());
+}
+
+// ---------- Imagens das notas ----------
+
+const MAX_BYTES_IMAGEM_NOTA = 15 * 1024 * 1024;
+
+ipcMain.handle('notas:salvarImagem', responder(async ({ notaId, tipo, dados } = {}) => {
+  const id = Number(notaId);
+  if (!Number.isInteger(id) || id <= 0) throw new Error('Nota inválida.');
+  banco.obterNota(id); // garante que a nota existe
+  if (!TIPOS_IMAGEM[tipo]) throw new Error('Formato de imagem não suportado (use PNG, JPG, GIF ou WEBP).');
+  const bytes = Buffer.from(String(dados ?? ''), 'base64');
+  if (!bytes.length) throw new Error('Imagem vazia.');
+  if (bytes.length > MAX_BYTES_IMAGEM_NOTA) throw new Error('A imagem pode ter no máximo 15 MB.');
+  const pasta = path.join(PASTA_IMAGENS_NOTAS, String(id));
+  await fs.promises.mkdir(pasta, { recursive: true });
+  const nome = `${randomUUID()}.${TIPOS_IMAGEM[tipo]}`;
+  await fs.promises.writeFile(path.join(pasta, nome), bytes);
+  return nome;
+}));
+
+// Apaga pastas de notas que não existem mais e (na abertura do app) imagens que saíram do texto da nota.
+function limparImagensNotas({ soPastasOrfas = false } = {}) {
+  try {
+    if (!fs.existsSync(PASTA_IMAGENS_NOTAS)) return;
+    const conteudos = new Map(banco._conteudosNotas().map((n) => [String(n.id), n.conteudo]));
+    for (const pasta of fs.readdirSync(PASTA_IMAGENS_NOTAS)) {
+      const caminho = path.join(PASTA_IMAGENS_NOTAS, pasta);
+      if (!conteudos.has(pasta)) { fs.rmSync(caminho, { recursive: true, force: true }); continue; }
+      if (soPastasOrfas) continue;
+      for (const arquivo of fs.readdirSync(caminho)) {
+        if (!conteudos.get(pasta).includes(arquivo)) fs.rmSync(path.join(caminho, arquivo), { force: true });
+      }
+    }
+  } catch (erro) {
+    console.error('Falha ao limpar imagens das notas:', erro);
+  }
 }
 
 // ---------- Chamada ao Claude Code ----------
@@ -225,6 +321,8 @@ function lerResultado(saida) {
 }
 
 // Entrada em stream-json permite mandar blocos de imagem junto com o texto.
+const RE_SESSAO = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 async function chamarAgente(agente, prompt, imagens, { resumir }) {
   const args = [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
@@ -233,7 +331,8 @@ async function chamarAgente(agente, prompt, imagens, { resumir }) {
     '--strict-mcp-config',
     '--system-prompt', montarPromptSistema(agente),
   ];
-  if (resumir) args.push('--resume', agente.sessao_id);
+  // A sessão vem de resposta anterior do Claude Code; só aceita o formato UUID para não virar outra opção da linha de comando.
+  if (resumir && RE_SESSAO.test(agente.sessao_id ?? '')) args.push('--resume', agente.sessao_id);
 
   const content = [
     ...imagens.map(({ tipo, bytes }) => ({ type: 'image', source: { type: 'base64', media_type: tipo, data: bytes.toString('base64') } })),
@@ -256,11 +355,11 @@ ipcMain.handle('claude:enviar', responder(async ({ agenteId, mensagem, imagens }
   if (!texto && !validas.length) throw new Error('Digite uma mensagem ou anexe uma imagem.');
   const agente = banco.obterAgente(agenteId);
   const historicoAnterior = banco.listarMensagens(agente.id);
-  const anexos = salvarImagens(agente.id, validas);
+  const anexos = await salvarImagens(agente.id, validas);
   banco.adicionarMensagem({ agenteId: agente.id, papel: 'user', conteudo: texto, anexos });
 
   let resultado;
-  if (agente.sessao_id) {
+  if (RE_SESSAO.test(agente.sessao_id ?? '')) {
     try {
       resultado = await chamarAgente(agente, texto, validas, { resumir: true });
     } catch (e) {
@@ -277,13 +376,66 @@ ipcMain.handle('claude:enviar', responder(async ({ agenteId, mensagem, imagens }
   return { id: mensagemId, conteudo: resultado.texto, custo: resultado.custo };
 }));
 
+// ---------- Nuvem (sincronização com o celular) ----------
+
+// Sessão da conta guardada criptografada pelo Windows (safeStorage), fora do banco.
+function armazenamentoSessao() {
+  const arquivo = path.join(app.getPath('userData'), 'nuvem-sessao.bin');
+  const cripto = () => safeStorage.isEncryptionAvailable();
+  const ler = () => {
+    try {
+      const buf = fs.readFileSync(arquivo);
+      return JSON.parse(cripto() ? safeStorage.decryptString(buf) : buf.toString('utf8'));
+    } catch { return {}; }
+  };
+  const gravar = (obj) => {
+    const txt = JSON.stringify(obj);
+    fs.writeFileSync(arquivo, cripto() ? safeStorage.encryptString(txt) : Buffer.from(txt, 'utf8'));
+  };
+  return {
+    getItem: (k) => ler()[k] ?? null,
+    setItem: (k, v) => { const o = ler(); o[k] = v; gravar(o); },
+    removeItem: (k) => { const o = ler(); delete o[k]; gravar(o); },
+  };
+}
+
+function iniciarNuvem() {
+  nuvem = new Nuvem({
+    banco,
+    url: CONFIG_NUVEM.url,
+    chave: CONFIG_NUVEM.publishableKey,
+    armazenamento: armazenamentoSessao(),
+    pastaImagens: PASTA_IMAGENS_NOTAS,
+    aoMudarDados: () => janela?.webContents.send('nuvem:dados'),
+    aoMudarStatus: (s) => janela?.webContents.send('nuvem:status', s),
+  });
+  nuvem.agendar(1500);
+  setInterval(() => nuvem.sincronizar().catch(() => {}), 60 * 1000);
+}
+
+ipcMain.handle('nuvem:status', responder(async () => ({ ...(await nuvem.status()), link: LINK_CELULAR })));
+ipcMain.handle('nuvem:entrar', responder(async (args) => ({ ...(await nuvem.entrar(args)), link: LINK_CELULAR })));
+ipcMain.handle('nuvem:sair', responder(async () => ({ ...(await nuvem.sair()), link: LINK_CELULAR })));
+ipcMain.handle('nuvem:sincronizar', responder(async () => {
+  await nuvem.sincronizar();
+  return { ...(await nuvem.status()), link: LINK_CELULAR };
+}));
+ipcMain.handle('nuvem:abrirLink', () => shell.openExternal(LINK_CELULAR));
+
 // ---------- Ciclo de vida ----------
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null);
+  // O app não usa câmera, microfone, localização, notificações etc.: nega qualquer pedido de permissão.
+  session.defaultSession.setPermissionRequestHandler((_conteudo, _permissao, responder) => responder(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   protocol.handle('anexo', servirAnexo);
   banco = new Banco(CAMINHO_BANCO);
+  limparImagensNotas();
   criarJanela();
+  iniciarNuvem();
+  // Voltou para o app: busca o que foi feito no celular.
+  app.on('browser-window-focus', () => nuvem?.agendar(300));
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) criarJanela();

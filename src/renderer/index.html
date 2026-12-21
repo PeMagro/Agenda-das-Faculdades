@@ -2,7 +2,7 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: anexo:">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; style-src-attr 'unsafe-inline'; img-src 'self' blob: anexo:; font-src 'self'; connect-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Agenda das Faculdades</title>
   <link rel="stylesheet" href="style.css">
 </head>
@@ -14,20 +14,23 @@
     </div>
     <nav class="menu">
       <a href="#/calendario" data-rota="calendario">Calendário</a>
-      <a href="#/proximas" data-rota="proximas">Próximas atividades</a>
+      <a href="#/tarefas" data-rota="tarefas">Tarefas</a>
       <a href="#/faculdades" data-rota="faculdades">Faculdades e matérias</a>
       <a href="#/projetos" data-rota="projetos">Projetos</a>
+      <a href="#/notas" data-rota="notas">Notas</a>
       <a href="#/chats" data-rota="chats">Chats com o Claude</a>
     </nav>
     <div class="lateral-rodape">
-      <button class="btn btn-primario btn-bloco" id="btn-nova-atividade">+ Nova atividade</button>
+      <button class="btn btn-primario btn-bloco" id="btn-nova-atividade">+ Nova tarefa</button>
       <button class="btn btn-bloco" id="btn-novo-lembrete">+ Novo lembrete</button>
+      <button class="nuvem-botao" id="btn-nuvem" title="Sincronizar com o app do celular"><i class="nuvem-ponto"></i><span id="nuvem-texto">📱 Conectar ao celular</span></button>
       <div class="legenda">
         <span class="legenda-item"><i class="ponto tipo-tarefa"></i>Tarefa</span>
         <span class="legenda-item"><i class="ponto tipo-trabalho"></i>Trabalho</span>
         <span class="legenda-item"><i class="ponto tipo-prova"></i>Prova</span>
         <span class="legenda-item"><i class="ponto tipo-lembrete"></i>Lembrete</span>
         <span class="legenda-item"><i class="ponto tipo-projeto"></i>Projeto</span>
+        <span class="legenda-item"><i class="ponto tipo-avulsa"></i>Avulsa / nota</span>
       </div>
       <div class="tema-seletor" role="group" aria-label="Tema">
         <button data-tema="light" title="Tema claro">Claro</button>
@@ -47,5 +50,7 @@
 
   <script src="guia-chat.js"></script>
   <script src="app.js"></script>
+  <script src="notas.js"></script>
+  <script src="nuvem-ui.js"></script>
 </body>
 </html>
