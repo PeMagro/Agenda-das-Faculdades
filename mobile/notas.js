@@ -346,12 +346,11 @@ const Notas = (() => {
       return fecharSheet();
     }
     if ('excluirNota' in d) {
-      if (!confirm('Excluir esta nota? Ela some também do computador.')) return;
-      Dados.excluir('nota', st.aberta);
+      const uid = st.aberta;
       st.aberta = null;
       fecharSheet();
-      render();
-      return toast('Nota excluída.');
+      excluirComDesfazer('nota', uid, 'Nota excluída.');
+      return render();
     }
   });
   document.addEventListener('change', (e) => {

@@ -32,6 +32,7 @@ const Dados = (() => {
     [/invalid login credentials/i, 'E-mail ou senha incorretos.'],
     [/email not confirmed/i, 'Confirme seu e-mail pelo link enviado e tente de novo.'],
     [/rate limit/i, 'Muitas tentativas. Espere um pouco e tente de novo.'],
+    [/agenda_calendario|agenda_push|agenda_avisos/i, 'Falta ativar avisos e calendário no Supabase (rodar supabase/agenda-avisos.sql).'],
     [/agenda_registros|Could not find the table/i, 'A Agenda ainda não foi ativada no Supabase (falta rodar supabase/agenda.sql).'],
     [/failed to fetch|load failed|network|fetch/i, 'Sem conexão com a internet.'],
   ];
@@ -136,16 +137,33 @@ const Dados = (() => {
     return id;
   }
 
-  function excluir(t, uid) {
-    if (!R[t].has(uid)) return;
+  // Exclui (com as cascatas) e devolve o que foi apagado/desligado, para poder desfazer com restaurar().
+  function excluir(t, uid, foto = { apagados: [], desligados: [] }) {
+    if (!R[t].has(uid)) return foto;
     for (const [filho, campo, acao] of CASCATAS[t] ?? []) {
       for (const f of filhos(filho, campo, uid)) {
-        if (acao === 'apagar') excluir(filho, f.uid);
-        else salvar(filho, f.uid, { [campo]: null });
+        if (acao === 'apagar') excluir(filho, f.uid, foto);
+        else {
+          foto.desligados.push([filho, f.uid, campo, uid]);
+          salvar(filho, f.uid, { [campo]: null });
+        }
       }
     }
+    foto.apagados.push([t, { ...R[t].get(uid) }]);
     R[t].delete(uid);
     enfileirar(t, uid, true);
+    depoisDeAlterar();
+    return foto;
+  }
+
+  // Desfaz uma exclusão: recria os registros (mesmo uid, data de alteração nova) e religa os filhos.
+  function restaurar(foto) {
+    const agora = new Date().toISOString();
+    for (const [t, reg] of [...foto.apagados].reverse()) {
+      R[t].set(reg.uid, { ...reg, modificado_em: agora });
+      enfileirar(t, reg.uid, false);
+    }
+    for (const [t, uid, campo, valor] of foto.desligados) if (R[t].has(uid)) salvar(t, uid, { [campo]: valor });
     depoisDeAlterar();
   }
 
@@ -218,6 +236,39 @@ const Dados = (() => {
     return mudou;
   }
 
+  // ---------- Avisos (push) e calendário ----------
+  async function salvarInscricaoPush(inscricao, aparelho) {
+    const j = inscricao.toJSON();
+    const { error } = await sb.from('agenda_push').upsert({ endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth, aparelho }, { onConflict: 'endpoint' });
+    if (error) throw new Error(traduzir(error));
+  }
+  async function removerInscricaoPush(endpoint) {
+    const { error } = await sb.from('agenda_push').delete().eq('endpoint', endpoint);
+    if (error) throw new Error(traduzir(error));
+  }
+  async function configAvisos() {
+    const { data, error } = await sb.from('agenda_avisos_config').select('ligado, antecedencia, resumo, resumo_hora').maybeSingle();
+    if (error) throw new Error(traduzir(error));
+    return data ?? { ligado: true, antecedencia: 30, resumo: true, resumo_hora: '07:00' };
+  }
+  async function salvarConfigAvisos(cfg) {
+    const { error } = await sb.from('agenda_avisos_config').upsert({ ...cfg, user_id: usuario.id, atualizado_em: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (error) throw new Error(traduzir(error));
+  }
+  async function tokenCalendario({ novo = false } = {}) {
+    if (novo) {
+      const { error } = await sb.from('agenda_calendario').delete().eq('user_id', usuario.id);
+      if (error) throw new Error(traduzir(error));
+    }
+    let { data, error } = await sb.from('agenda_calendario').select('token').maybeSingle();
+    if (error) throw new Error(traduzir(error));
+    if (!data) {
+      ({ data, error } = await sb.from('agenda_calendario').insert({}).select('token').single());
+      if (error) throw new Error(traduzir(error));
+    }
+    return data.token;
+  }
+
   // ---------- Imagens das notas ----------
   async function urlImagem(notaUid, arquivo) {
     const caminho = `${usuario.id}/${notaUid}/${arquivo}`;
@@ -256,7 +307,8 @@ const Dados = (() => {
   }
 
   return {
-    iniciar, entrar, sair, sincronizar, lista, obter, filhos, salvar, excluir, urlImagem, enviarImagem,
+    iniciar, entrar, sair, sincronizar, lista, obter, filhos, salvar, excluir, restaurar, urlImagem, enviarImagem,
+    salvarInscricaoPush, removerInscricaoPush, configAvisos, salvarConfigAvisos, tokenCalendario,
     get usuario() { return usuario; },
     get status() { return { ...statusSync, pendentes: fila.size }; },
     temDados: () => TABELAS.some((t) => R[t].size),

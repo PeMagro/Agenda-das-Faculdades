@@ -16,7 +16,7 @@ fs.copyFileSync(require.resolve('@supabase/supabase-js/dist/umd/supabase.js'), p
 const cfg = JSON.parse(fs.readFileSync(path.join(raiz, 'src', 'nuvem-config.json'), 'utf8'));
 fs.writeFileSync(path.join(saida, 'config.js'), [
   '// Gerado por scripts/build-mobile.js a partir de src/nuvem-config.json — não edite aqui.',
-  `window.CONFIG = { SUPABASE_URL: ${JSON.stringify(cfg.url)}, SUPABASE_ANON_KEY: ${JSON.stringify(cfg.publishableKey)} };`,
+  `window.CONFIG = { SUPABASE_URL: ${JSON.stringify(cfg.url)}, SUPABASE_ANON_KEY: ${JSON.stringify(cfg.publishableKey)}, VAPID_PUBLIC: ${JSON.stringify(cfg.vapidPublic ?? '')} };`,
   '',
 ].join(os.EOL));
 

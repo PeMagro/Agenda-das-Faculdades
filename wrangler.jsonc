@@ -1,8 +1,18 @@
-// App do celular (PWA) servido como arquivos estáticos pelo Cloudflare.
+// App do celular: arquivos estáticos (dist/mobile) + Worker (calendário .ics e avisos por push a cada minuto).
 // Publicar: npm run deploy:celular
+// Segredos (não ficam aqui): wrangler secret put VAPID_PRIVATE / AVISOS_SEGREDO
 {
   "name": "agenda-faculdades",
+  "main": "worker/index.js",
   "compatibility_date": "2026-12-01",
   "workers_dev": true,
-  "assets": { "directory": "./dist/mobile" }
+  "assets": { "directory": "./dist/mobile", "binding": "ASSETS" },
+  "triggers": { "crons": ["* * * * *"] },
+  "observability": { "enabled": true },
+  "vars": {
+    "SUPABASE_URL": "https://uyubpnkegxxxcefxiwah.supabase.co",
+    "SUPABASE_KEY": "sb_publishable_yzLjP6oDVcmRCF8EdAdt6Q_PljoBLbt",
+    "VAPID_PUBLIC": "BKTQm3Fac8eR_AuYz3tpuVlh4C6B0ok8SoRqF_Dpa0WW9FCx-OSEtz_KgS07JTx0haSB5df-rcwxsWErlPmQwvo",
+    "VAPID_SUB": "https://agenda-faculdades.pvomagro.workers.dev"
+  }
 }

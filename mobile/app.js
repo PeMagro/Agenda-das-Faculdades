@@ -11,6 +11,10 @@ const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sáb
 const TIPOS = { tarefa: 'Tarefa', trabalho: 'Trabalho', prova: 'Prova' };
 const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', completed: 'Completed' };
 const TIPOS_RICE = { rpt: 'RPT', int: 'INT', cnv: 'CNV', ext: 'EXT' };
+const PRIORIDADES = { 1: 'P1', 2: 'P2', 3: 'P3' };
+const REPETICOES = { diaria: 'Todo dia', dias_uteis: 'Dias úteis (seg a sex)', semanal: 'Toda semana', quinzenal: 'A cada 2 semanas', mensal: 'Todo mês' };
+const REPETICOES_CURTAS = { diaria: 'diária', dias_uteis: 'dias úteis', semanal: 'semanal', quinzenal: 'quinzenal', mensal: 'mensal' };
+const DIAS_AULA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 const estado = { aba: 'tarefas', diaAgenda: null, mesAgenda: null, modoAgenda: 'mes', ultimoVinculo: localStorage.getItem('ag-vinculo') || 'materia' };
 
@@ -35,6 +39,53 @@ function dataLonga(s) {
   const d = deIso(s);
   return `${DIAS[d.getDay()]}, ${d.getDate()} de ${MESES[d.getMonth()]}`;
 }
+// Próxima data de uma tarefa que se repete (igual ao computador): nunca cai no passado.
+function proximaData(data, repetir, hoje = hojeIso()) {
+  const avancar = (txt) => {
+    const d = deIso(txt);
+    if (repetir === 'diaria') d.setDate(d.getDate() + 1);
+    else if (repetir === 'dias_uteis') { do d.setDate(d.getDate() + 1); while (d.getDay() === 0 || d.getDay() === 6); }
+    else if (repetir === 'semanal') d.setDate(d.getDate() + 7);
+    else if (repetir === 'quinzenal') d.setDate(d.getDate() + 14);
+    else if (repetir === 'mensal') {
+      const dia = d.getDate();
+      d.setDate(1);
+      d.setMonth(d.getMonth() + 1);
+      d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    }
+    return iso(d);
+  };
+  let n = avancar(data);
+  for (let i = 0; n < hoje && i < 2000; i++) n = avancar(n);
+  return n;
+}
+
+// Média ponderada das provas/trabalhos de uma matéria (igual ao computador).
+function calcularMedia(avaliacoes, minima) {
+  const alvo = minima ?? 6;
+  let somaNotas = 0; let pesoComNota = 0; let pesoSemNota = 0;
+  for (const a of avaliacoes) {
+    const peso = a.peso ?? 1;
+    if (a.nota_obtida != null) { somaNotas += a.nota_obtida * peso; pesoComNota += peso; } else pesoSemNota += peso;
+  }
+  const media = pesoComNota ? somaNotas / pesoComNota : null;
+  const pesoTotal = pesoComNota + pesoSemNota;
+  let precisa = null;
+  if (pesoSemNota > 0 && pesoTotal > 0) precisa = Math.max(0, (alvo * pesoTotal - somaNotas) / pesoSemNota);
+  const situacao = !avaliacoes.length ? 'sem_avaliacoes'
+    : pesoSemNota === 0 ? (media >= alvo ? 'aprovado' : 'abaixo')
+      : precisa === 0 ? 'garantido' : 'em_andamento';
+  return { media, precisa, minima: alvo, situacao, total: avaliacoes.length, comNota: avaliacoes.filter((a) => a.nota_obtida != null).length };
+}
+const numBR = (n) => (n == null ? '–' : Number(n).toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
+// "7,5" -> 7.5; vazio -> null; inválido -> undefined
+function lerNumero(txt, { min = 0, max = 1000 } = {}) {
+  const t = String(txt ?? '').trim().replace(',', '.');
+  if (!t) return null;
+  const n = Number(t);
+  return Number.isFinite(n) && n >= min && n <= max ? n : undefined;
+}
+
 // Janela da tela Tarefas: até o fim do mês; a partir do dia 25, até o fim do mês seguinte (igual ao computador).
 function fimJanela() {
   const h = new Date();
@@ -50,16 +101,16 @@ function itensAgenda() {
   for (const a of Dados.lista('atividade')) {
     const m = Dados.obter('materia', a.materia_id);
     const s = m && Dados.obter('semestre', m.semestre_id);
-    itens.push({ origem: 'atividade', uid: a.uid, titulo: a.titulo, data: a.data, hora: a.hora, concluida: a.status === 'concluida', classe: `c-${a.tipo}`, tipo: TIPOS[a.tipo], onde: m?.nome, cor: corFaculdade(s?.faculdade_id), reg: a });
+    itens.push({ origem: 'atividade', uid: a.uid, titulo: a.titulo, data: a.data, hora: a.hora, prioridade: a.prioridade, repetir: a.repetir, concluida: a.status === 'concluida', classe: `c-${a.tipo}`, tipo: TIPOS[a.tipo], onde: m?.nome, cor: corFaculdade(s?.faculdade_id), reg: a });
   }
   for (const l of Dados.lista('lembrete')) {
     const m = Dados.obter('materia', l.materia_id);
-    itens.push({ origem: 'lembrete', uid: l.uid, titulo: l.titulo, data: l.data, concluida: l.status === 'concluida', classe: 'c-lembrete', tipo: '🔔 Lembrete', onde: m?.nome ?? Dados.obter('faculdade', l.faculdade_id)?.nome, cor: corFaculdade(l.faculdade_id), reg: l });
+    itens.push({ origem: 'lembrete', uid: l.uid, titulo: l.titulo, data: l.data, hora: l.hora, concluida: l.status === 'concluida', classe: 'c-lembrete', tipo: '🔔 Lembrete', onde: m?.nome ?? Dados.obter('faculdade', l.faculdade_id)?.nome, cor: corFaculdade(l.faculdade_id), reg: l });
   }
   for (const t of Dados.lista('tarefa_rice')) {
     const r = Dados.obter('rice', t.rice_id);
     const p = r && Dados.obter('projeto', r.projeto_id);
-    itens.push({ origem: 'tarefa_rice', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, concluida: t.status === 'concluida', classe: 'c-projeto', tipo: 'Projeto', onde: r?.nome, cor: p?.cor, reg: t });
+    itens.push({ origem: 'tarefa_rice', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, prioridade: t.prioridade, repetir: t.repetir, concluida: t.status === 'concluida', classe: 'c-projeto', tipo: 'Projeto', onde: r?.nome, cor: p?.cor, reg: t });
   }
   for (const r of Dados.lista('rice')) {
     if (!r.due_date) continue;
@@ -68,15 +119,21 @@ function itensAgenda() {
   }
   for (const t of Dados.lista('tarefa_avulsa')) {
     const n = Dados.obter('nota', t.nota_id);
-    itens.push({ origem: 'tarefa_avulsa', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, concluida: t.status === 'concluida', classe: 'c-avulsa', tipo: n ? 'Nota' : 'Avulsa', onde: n?.titulo, reg: t });
+    itens.push({ origem: 'tarefa_avulsa', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, prioridade: t.prioridade, repetir: t.repetir, concluida: t.status === 'concluida', classe: 'c-avulsa', tipo: n ? 'Nota' : 'Avulsa', onde: n?.titulo, reg: t });
   }
-  return itens.sort((a, b) => (a.data + (a.hora || '99')).localeCompare(b.data + (b.hora || '99')));
+  // Mesma ordem do computador: data, prioridade (P1 primeiro, sem prioridade por último), hora, título.
+  return itens.sort((a, b) => a.data.localeCompare(b.data)
+    || (a.prioridade ?? 9) - (b.prioridade ?? 9)
+    || (a.hora || '99').localeCompare(b.hora || '99')
+    || String(a.titulo).localeCompare(String(b.titulo), 'pt-BR'));
 }
 
 function linhaItem(item, { mostrarData = false } = {}) {
   const atrasada = !item.concluida && item.data < hojeIso();
   const meta = [`<span class="tipo">${esc(item.tipo)}</span>`];
+  if (item.prioridade && PRIORIDADES[item.prioridade]) meta.push(`<span class="prio prio-${item.prioridade}">🚩 ${PRIORIDADES[item.prioridade]}</span>`);
   if (item.hora) meta.push(esc(item.hora));
+  if (item.repetir && REPETICOES_CURTAS[item.repetir]) meta.push(`🔁 ${REPETICOES_CURTAS[item.repetir]}`);
   if (mostrarData) meta.push(`<span class="${atrasada ? 'atraso' : ''}">${esc(dataCurta(item.data))}</span>`);
   return `
     <div class="linha ${item.classe} ${item.concluida ? 'concluida' : ''}" data-item="${item.origem}:${item.uid}">
@@ -98,7 +155,7 @@ function renderTarefas() {
   const d = new Date();
 
   let html = `
-    <div class="topo-linha"><span class="sub" style="margin:8px 0 0">${esc(dataLonga(h))}</span>${chipSync()}</div>
+    <div class="topo-linha"><span class="sub" style="margin:8px 0 0">${esc(dataLonga(h))}</span><span class="topo-acoes">${chipSync()}<button class="btn-busca" data-buscar aria-label="Buscar">🔍</button></span></div>
     <h1 class="titulo">Tarefas</h1>
     <p class="sub">${hoje.filter((i) => !i.concluida).length} para hoje${atrasadas.length ? ` · <span style="color:var(--perigo)">${atrasadas.length} atrasada(s)</span>` : ''}</p>`;
 
@@ -163,7 +220,7 @@ function renderAgenda() {
     ? `${MESES[deIso(estado.diaAgenda).getMonth()]} ${deIso(estado.diaAgenda).getFullYear()}`
     : `${MESES[mes - 1]} ${ano}`;
   conteudo.innerHTML = `
-    <div class="topo-linha"><h1 class="titulo">Agenda</h1>${chipSync()}</div>
+    <div class="topo-linha"><h1 class="titulo">Agenda</h1><span class="topo-acoes">${chipSync()}<button class="btn-busca" data-buscar aria-label="Buscar">🔍</button></span></div>
     <div class="seg" style="margin-top:8px"><button data-modo="semana" class="${estado.modoAgenda === 'semana' ? 'on' : ''}">Semana</button><button data-modo="mes" class="${estado.modoAgenda === 'mes' ? 'on' : ''}">Mês</button></div>
     <div class="mes-nav"><button data-mes="-1" aria-label="Anterior">‹</button><b>${esc(titulo)}</b><span><button class="hoje-btn" data-ir-hoje>Hoje</button><button data-mes="1" aria-label="Próximo">›</button></span></div>
     <div class="cal">${celulas}</div>
@@ -205,6 +262,12 @@ function renderMais() {
       <div class="item-ajuste"><span>Notas</span><small>${conta('nota')}</small></div>
     </div>
     <p class="nota-rodape">Faculdades, semestres e matérias são cadastrados no computador. Os chats com o Claude também ficam só lá.</p>
+    <div class="grupo">
+      <button class="item-ajuste" data-medias=""><span>📊 Notas e médias</span><small>›</small></button>
+      <button class="item-ajuste" data-avisos><span>🔔 Avisos no iPhone</span><small>›</small></button>
+      <button class="item-ajuste" data-calendario><span>📅 Calendário do iPhone</span><small>›</small></button>
+      <button class="item-ajuste" data-buscar><span>🔍 Buscar</span><small>›</small></button>
+    </div>
     <div class="grupo">
       <div class="item-ajuste"><span>Tema</span><div class="seg" style="margin:0;min-width:190px">${['auto', 'claro', 'escuro'].map((t) => `<button data-tema="${t}" class="${tema === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
     </div>
@@ -283,14 +346,43 @@ function alternarConclusao(origem, uid, botao) {
   }
   const concluir = reg.status !== 'concluida';
   const fazer = () => {
-    Dados.salvar(TABELA_DA_ORIGEM[origem], uid, { status: concluir ? 'concluida' : 'pendente' });
-    if (concluir) toast('Concluída.', { acao: { rotulo: 'Desfazer', fn: () => Dados.salvar(TABELA_DA_ORIGEM[origem], uid, { status: 'pendente' }) } });
+    const proxima = definirStatus(TABELA_DA_ORIGEM[origem], uid, concluir ? 'concluida' : 'pendente');
+    if (concluir) {
+      toast(proxima ? `Concluída. A próxima ficou para ${dataCurta(proxima).toLowerCase()}.` : 'Concluída.', {
+        acao: { rotulo: 'Desfazer', fn: () => definirStatus(TABELA_DA_ORIGEM[origem], uid, 'pendente') },
+      });
+    }
   };
   if (concluir && botao) {
     botao.classList.add('indo');
     setTimeout(fazer, 280);
   } else fazer();
 }
+// Muda o status; se a tarefa se repete, cria a próxima ao concluir e a remove ao reabrir (igual ao computador).
+// Devolve a data da próxima, quando criada.
+function definirStatus(tabela, uid, status) {
+  const antes = Dados.obter(tabela, uid);
+  if (!antes) return null;
+  Dados.salvar(tabela, uid, { status });
+  if (!antes.repetir || antes.status === status || tabela === 'lembrete') return null;
+  const geradas = Dados.lista(tabela).filter((r) => r.gerada_de === uid);
+  if (status === 'pendente') {
+    geradas.filter((r) => r.status === 'pendente').forEach((r) => Dados.excluir(tabela, r.uid));
+    return null;
+  }
+  if (geradas.length) return null;
+  const data = proximaData(antes.data, antes.repetir);
+  const { uid: _u, modificado_em: _m, status: _s, criada_em: _c, gerada_de: _g, nota_obtida: _n, ...copia } = antes;
+  Dados.salvar(tabela, null, { ...copia, data, status: 'pendente', gerada_de: uid });
+  return data;
+}
+
+// Exclui com opção de desfazer (no lugar do "tem certeza?").
+function excluirComDesfazer(tabela, uid, mensagem = 'Excluído.') {
+  const foto = Dados.excluir(tabela, uid);
+  toast(mensagem, { acao: { rotulo: 'Desfazer', fn: () => { Dados.restaurar(foto); toast('Restaurado.'); } } });
+}
+
 function reagendarAtrasadas() {
   const h = hojeIso();
   const atrasadas = itensAgenda().filter((i) => !i.concluida && i.data < h);
@@ -314,6 +406,9 @@ function abrirDetalhe(origem, uid) {
     ['Data', `${dataLonga(reg.data)}${reg.hora ? ` às ${reg.hora}` : ''}`],
     item.onde && origem !== 'tarefa_avulsa' ? [origem === 'tarefa_rice' ? 'RICE' : origem === 'lembrete' ? 'Onde' : 'Matéria', item.onde] : null,
     nota ? ['Nota', nota.titulo] : null,
+    reg.prioridade && PRIORIDADES[reg.prioridade] ? ['Prioridade', PRIORIDADES[reg.prioridade]] : null,
+    reg.repetir && REPETICOES[reg.repetir] ? ['Repete', REPETICOES[reg.repetir]] : null,
+    origem === 'atividade' && reg.tipo !== 'tarefa' ? ['Nota obtida', reg.nota_obtida != null ? `${numBR(reg.nota_obtida)} (peso ${numBR(reg.peso ?? 1)})` : `ainda não (peso ${numBR(reg.peso ?? 1)})`] : null,
     ['Situação', reg.status === 'concluida' ? '✓ Concluída' : 'Pendente'],
   ].filter(Boolean);
   abrirSheet(`
@@ -325,6 +420,7 @@ function abrirDetalhe(origem, uid) {
     ${reg.descricao ? `<p class="detalhe-desc" style="margin-top:8px">${esc(reg.descricao)}</p>` : ''}
     <dl class="detalhe-meta">${linhas.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
     ${nota ? `<button class="botao secundario" data-abrir-nota="${nota.uid}">🗒️ Abrir nota</button>` : ''}
+    ${origem === 'atividade' ? `<button class="botao secundario" data-medias="${reg.materia_id}">📊 Notas e média da matéria</button>` : ''}
     <button class="botao perigo" data-excluir="${origem}:${uid}">Excluir</button>`);
 }
 
@@ -365,6 +461,7 @@ function abrirFormTarefa({ origem = null, uid = null, data = null, vinculo = nul
   const f = {
     titulo: reg?.titulo ?? titulo, descricao: reg?.descricao ?? '', data: reg?.data ?? data ?? hojeIso(), hora: reg?.hora ?? '',
     tipo: reg?.tipo ?? 'tarefa', materia: reg?.materia_id ?? null, rice: reg?.rice_id ?? null, nota: reg?.nota_id ?? notaUid,
+    prioridade: reg?.prioridade ?? '', repetir: reg?.repetir ?? '', peso: reg?.peso ?? null, notaObtida: reg?.nota_obtida ?? null,
   };
   const h = hojeIso();
   abrirSheet(`
@@ -377,6 +474,10 @@ function abrirFormTarefa({ origem = null, uid = null, data = null, vinculo = nul
       <div data-painel="materia">
         <select class="seletor" name="materia">${opcoesMaterias(f.materia) || '<option value="">Nenhuma matéria cadastrada</option>'}</select>
         <div class="tipos">${Object.entries(TIPOS).map(([k, r]) => `<button type="button" class="c-${k} ${k === f.tipo ? 'on' : ''}" data-tipo="${k}">${r}</button>`).join('')}</div>
+        <div class="linha-campos campos-avaliacao" ${f.tipo === 'tarefa' ? 'hidden' : ''}>
+          <input name="notaObtida" inputmode="decimal" placeholder="Nota obtida" value="${f.notaObtida != null ? esc(numBR(f.notaObtida)) : ''}" maxlength="6" aria-label="Nota obtida">
+          <input name="peso" inputmode="decimal" placeholder="Peso (1)" value="${f.peso != null ? esc(numBR(f.peso)) : ''}" maxlength="6" aria-label="Peso na média">
+        </div>
       </div>
       <div data-painel="rice"><select class="seletor" name="rice">${opcoesRices(f.rice) || '<option value="">Nenhum RICE cadastrado</option>'}</select></div>
       <div data-painel="nota"><select class="seletor" name="nota">${opcoesNotas(f.nota) || '<option value="">Nenhuma nota</option>'}</select></div>
@@ -387,7 +488,11 @@ function abrirFormTarefa({ origem = null, uid = null, data = null, vinculo = nul
         <button type="button" data-data="${somarDias(h, ((8 - deIso(h).getDay()) % 7) || 7)}">Próx. segunda</button>
       </div>
       <div class="linha-campos"><input type="date" name="data" value="${esc(f.data)}" required><input type="time" name="hora" value="${esc(f.hora)}"></div>
-      <input type="hidden" name="tipo" value="${esc(f.tipo)}"><input type="hidden" name="vinculo" value="${v}">
+      <div class="rotulo">Prioridade</div>
+      <div class="seg seg-prio">${[['', 'Sem'], ...Object.entries(PRIORIDADES)].map(([k, r]) => `<button type="button" data-prio="${k}" class="${k ? `prio-${k}` : ''} ${String(f.prioridade) === k ? 'on' : ''}">${r}</button>`).join('')}</div>
+      <div class="rotulo">Repetir</div>
+      <select class="seletor" name="repetir"><option value="">Não repetir</option>${Object.entries(REPETICOES).map(([k, r]) => `<option value="${k}" ${k === f.repetir ? 'selected' : ''}>${r}</option>`).join('')}</select>
+      <input type="hidden" name="tipo" value="${esc(f.tipo)}"><input type="hidden" name="vinculo" value="${v}"><input type="hidden" name="prioridade" value="${esc(String(f.prioridade))}">
       <button class="botao" type="submit">${reg ? 'Salvar' : 'Criar tarefa'}</button>
     </form>`, { cheia: false });
   const form = $('#formTarefa');
@@ -415,12 +520,22 @@ function salvarFormTarefa(form) {
   const titulo = fd.titulo.trim();
   if (!titulo) return toast('Escreva o título.', { erro: true });
   if (!fd.data) return toast('Escolha a data.', { erro: true });
-  const base = { titulo, descricao: fd.descricao.trim() || null, data: fd.data, hora: fd.hora || null };
+  const base = {
+    titulo, descricao: fd.descricao.trim() || null, data: fd.data, hora: fd.hora || null,
+    prioridade: fd.prioridade ? Number(fd.prioridade) : null, repetir: fd.repetir || null,
+  };
   const destino = ORIGEM_DO_VINCULO[v];
   let campos;
   if (v === 'materia') {
     if (!fd.materia) return toast('Escolha a matéria (cadastre no computador).', { erro: true });
-    campos = { ...base, materia_id: fd.materia, tipo: fd.tipo };
+    campos = { ...base, materia_id: fd.materia, tipo: fd.tipo, peso: null, nota_obtida: null };
+    if (fd.tipo !== 'tarefa') {
+      const nota = lerNumero(fd.notaObtida, { max: 100 });
+      const peso = lerNumero(fd.peso, { max: 100 });
+      if (nota === undefined) return toast('Nota inválida (use números, ex.: 7,5).', { erro: true });
+      if (peso === undefined || peso === 0) return toast('Peso inválido (use números maiores que zero).', { erro: true });
+      Object.assign(campos, { nota_obtida: nota, peso });
+    }
   } else if (v === 'rice') {
     if (!fd.rice) return toast('Escolha o RICE.', { erro: true });
     campos = { ...base, rice_id: fd.rice };
@@ -468,8 +583,8 @@ function abrirFormLembrete({ uid = null, data = null } = {}) {
       <div class="rotulo">Faculdade</div>
       <select class="seletor" name="faculdade">${facs.map((f) => `<option value="${f.uid}" ${f.uid === fac ? 'selected' : ''}>${esc(f.nome)}</option>`).join('')}</select>
       <select class="seletor" name="materia">${opMat(fac, reg?.materia_id)}</select>
-      <div class="rotulo">Data</div>
-      <div class="linha-campos" style="grid-template-columns:1fr"><input type="date" name="data" value="${esc(reg?.data ?? data ?? hojeIso())}" required></div>
+      <div class="rotulo">Quando</div>
+      <div class="linha-campos"><input type="date" name="data" value="${esc(reg?.data ?? data ?? hojeIso())}" required><input type="time" name="hora" value="${esc(reg?.hora ?? '')}" aria-label="Hora (opcional)"></div>
       <button class="botao" type="submit">Salvar lembrete</button>
     </form>`);
   const form = $('#formLembrete');
@@ -479,7 +594,7 @@ function abrirFormLembrete({ uid = null, data = null } = {}) {
 function salvarFormLembrete(form) {
   const fd = Object.fromEntries(new FormData(form));
   if (!fd.titulo.trim()) return toast('Escreva o título.', { erro: true });
-  const campos = { titulo: fd.titulo.trim(), descricao: fd.descricao.trim() || null, faculdade_id: fd.faculdade, materia_id: fd.materia || null, data: fd.data };
+  const campos = { titulo: fd.titulo.trim(), descricao: fd.descricao.trim() || null, faculdade_id: fd.faculdade, materia_id: fd.materia || null, data: fd.data, hora: fd.hora || null };
   const uid = form.dataset.uid || null;
   Dados.salvar('lembrete', uid, uid ? campos : { ...campos, status: 'pendente' });
   toast(uid ? 'Salvo.' : 'Lembrete criado.');
@@ -520,18 +635,30 @@ document.addEventListener('click', (e) => {
   if (d.editar) { const [o, u] = d.editar.split(':'); return abrirFormTarefa({ origem: o, uid: u }); }
   if (d.excluir) {
     const [o, u] = d.excluir.split(':');
-    if (!confirm('Excluir este item? Ele some também do computador.')) return;
-    Dados.excluir(TABELA_DA_ORIGEM[o], u);
     fecharSheet();
-    return toast('Excluído.');
+    return excluirComDesfazer(TABELA_DA_ORIGEM[o], u, o === 'lembrete' ? 'Lembrete excluído.' : 'Tarefa excluída.');
   }
   if (d.abrirNota) { fecharSheet(); irPara('notas'); return Notas.abrir(d.abrirNota); }
   if (d.vinculo) return mostrarPainel(t.form, d.vinculo);
   if (d.tipo && t.form) {
     t.form.tipo.value = d.tipo;
     t.form.querySelectorAll('[data-tipo]').forEach((b) => b.classList.toggle('on', b === t));
+    t.form.querySelector('.campos-avaliacao').hidden = d.tipo === 'tarefa';
     return;
   }
+  if ('prio' in d && t.form) {
+    t.form.prioridade.value = d.prio;
+    t.form.querySelectorAll('[data-prio]').forEach((b) => b.classList.toggle('on', b === t));
+    return;
+  }
+  if ('medias' in d) return d.medias ? abrirMateria(d.medias) : abrirMedias();
+  if ('buscar' in d) return abrirBusca();
+  if (d.resultado) { const [o, u] = d.resultado.split(':'); return abrirResultado(o, u); }
+  if ('avisos' in d) return abrirAvisos();
+  if ('calendario' in d) return abrirCalendario();
+  if ('calendarioNovo' in d) return abrirCalendario({ novo: true });
+  if ('avisoTeste' in d) return avisoTeste();
+  if ('copiarCal' in d) return copiar(d.copiarCal);
   if (d.data && t.form) { t.form.data.value = d.data; return marcarData(t.form); }
   if (d.dia) { estado.diaAgenda = d.dia; estado.mesAgenda = d.dia.slice(0, 7); return renderAgenda(); }
   if (d.modo) { estado.modoAgenda = d.modo; return renderAgenda(); }
