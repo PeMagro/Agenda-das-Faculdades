@@ -20,6 +20,7 @@ const COLUNAS_INTERNAS = new Set(['id', 'uid', 'modificado_em']);
 const CHAVES_NATURAIS = { faculdade: ['nome'], semestre: ['faculdade_id', 'numero'] };
 
 const TRADUCOES = [
+  [/agenda_calendario|agenda_push|agenda_avisos/i, 'Falta ativar avisos e calendário no Supabase: rode o arquivo supabase/agenda-avisos.sql no SQL Editor.'],
   [/invalid login credentials/i, 'E-mail ou senha incorretos.'],
   [/email not confirmed/i, 'Confirme seu e-mail pelo link enviado e tente de novo.'],
   [/rate limit/i, 'Muitas tentativas. Espere um pouco e tente de novo.'],
@@ -106,6 +107,61 @@ class Nuvem {
 
   async _avisarStatus() {
     try { this.aoMudarStatus(await this.status()); } catch { /* janela fechada */ }
+  }
+
+  // Depois de restaurar um backup o banco local é outro arquivo.
+  trocarBanco(banco) {
+    this.banco = banco;
+    this.db = banco.db;
+    this._colunas.clear();
+  }
+
+  // Faz a nuvem ficar igual ao banco local (usado ao restaurar um backup): todas as linhas daqui
+  // sobem com data nova (vencem a versão da nuvem) e o que só existe na nuvem é marcado como excluído.
+  async reconciliarComLocal() {
+    const user = await this.usuario().catch(() => null);
+    if (!user) return false;
+    const naNuvem = [];
+    for (let de = 0; ; de += PAGINA) {
+      const { data, error } = await this.sb.from('agenda_registros').select('tabela, uid')
+        .eq('excluido', false).order('tabela').order('uid').range(de, de + PAGINA - 1);
+      if (error) throw error;
+      naNuvem.push(...data);
+      if (data.length < PAGINA) break;
+    }
+    this.db.exec('BEGIN');
+    try {
+      const enfileirar = this.db.prepare('INSERT OR REPLACE INTO sync_fila (tabela, uid) VALUES (?, ?)');
+      for (const { tabela, uid } of naNuvem) {
+        if (!TABELAS_SYNC.includes(tabela)) continue;
+        if (!this.db.prepare(`SELECT 1 FROM ${tabela} WHERE uid = ?`).get(uid)) enfileirar.run(tabela, uid);
+      }
+      // O gatilho de alteração atualiza modificado_em e põe cada linha na fila.
+      for (const tabela of TABELAS_SYNC) this.db.exec(`UPDATE ${tabela} SET modificado_em = modificado_em`);
+      this.db.exec('COMMIT');
+    } catch (e) {
+      this.db.exec('ROLLBACK');
+      throw e;
+    }
+    await this.sincronizar();
+    return true;
+  }
+
+  // Token secreto do link do calendário (webcal) desta conta; novo = troca o link (o antigo para de funcionar).
+  async tokenCalendario({ novo = false } = {}) {
+    const user = await this.usuario().catch(() => null);
+    if (!user) throw new Error('Conecte a conta (botão "Conectar ao celular") para gerar o link do calendário.');
+    if (novo) {
+      const { error } = await this.sb.from('agenda_calendario').delete().eq('user_id', user.id);
+      if (error) throw new Error(traduzir(error));
+    }
+    let { data, error } = await this.sb.from('agenda_calendario').select('token').maybeSingle();
+    if (error) throw new Error(traduzir(error));
+    if (!data) {
+      ({ data, error } = await this.sb.from('agenda_calendario').insert({}).select('token').single());
+      if (error) throw new Error(traduzir(error));
+    }
+    return data.token;
   }
 
   // ---------- Ciclo ----------

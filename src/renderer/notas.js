@@ -312,6 +312,7 @@ function desenharEditor() {
       <span class="espaco"></span>
       <button class="btn btn-pequeno nota-btn-tarefa" data-tarefa-da-nota
               title="Criar tarefa ${vinculada ? `${n.materia_id ? 'da matéria' : 'do RICE'} desta nota` : 'ligada a esta nota'} (o texto selecionado vira o título)">+ Tarefa</button>
+      <button class="btn btn-pequeno btn-leve" data-resumir-nota title="O Claude resume esta nota em tópicos">✨ Resumir</button>
       <button class="nota-acao ${n.fixada ? 'ativa' : ''}" data-fixar-nota title="${n.fixada ? 'Desafixar' : 'Fixar no topo'}">📌</button>
       <div class="nota-modo" role="group">
         <button class="${lendo ? '' : 'ativo'}" data-modo-nota="editar" title="Editar">✏️</button>
@@ -610,6 +611,55 @@ function abrirFormularioColecao(c = {}) {
   modalCaixa.querySelector('input[name="nome"]').focus();
 }
 
+// ---------- Resumo da nota pelo Claude ----------
+
+let resumoNota = null;
+async function resumirNota(n) {
+  await salvarNotaAgora();
+  resumoNota = { notaId: n.id, texto: '' };
+  abrirModal(`
+    <h2>✨ Resumo: ${esc(n.titulo)}</h2>
+    <div class="resumo-nota" id="resumo-nota"><div class="msg assistant pensando">O Claude está lendo a nota</div></div>
+    <div class="modal-acoes">
+      <span class="espaco"></span>
+      <button type="button" class="btn" data-fechar>Fechar</button>
+      <button type="button" class="btn" data-resumo-copiar disabled>Copiar</button>
+      <button type="button" class="btn btn-primario" data-resumo-inserir disabled>Adicionar ao fim da nota</button>
+    </div>`);
+  modalCaixa.classList.add('modal-largo');
+  const area = document.getElementById('resumo-nota');
+  try {
+    const texto = await window.api.claudeResumirNota({ notaId: n.id });
+    if (!document.body.contains(area) || resumoNota?.notaId !== n.id) return;
+    resumoNota.texto = texto;
+    area.innerHTML = `<div class="resumo-texto">${esc(texto)}</div>`;
+    modalCaixa.querySelectorAll('[data-resumo-copiar], [data-resumo-inserir]').forEach((b) => { b.disabled = false; });
+  } catch (erro) {
+    if (document.body.contains(area)) area.innerHTML = `<div class="msg erro">Falhou: ${esc(erro.message)}</div>`;
+  }
+}
+
+modalCaixa.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-resumo-copiar]') && resumoNota?.texto) {
+    const campo = Object.assign(document.createElement('textarea'), { value: resumoNota.texto });
+    document.body.append(campo);
+    campo.select();
+    document.execCommand('copy');
+    campo.remove();
+    return mostrarToast('Resumo copiado.', 'ok');
+  }
+  if (e.target.closest('[data-resumo-inserir]') && resumoNota?.texto) {
+    const n = N.notas.find((x) => x.id === resumoNota.notaId);
+    if (!n) return;
+    n.conteudo = `${n.conteudo.replace(/\s+$/, '')}\n\nResumo (Claude):\n${resumoNota.texto}`;
+    N.sujo = true;
+    fecharModal();
+    await salvarNotaAgora();
+    desenharEditor();
+    mostrarToast('Resumo adicionado ao fim da nota.', 'ok');
+  }
+});
+
 // Insere marcação de markdown no cursor (ou em volta da seleção) do editor.
 function aplicarFormato(tipo) {
   if (tipo === 'imagem') return document.getElementById('nota-arquivo-imagem')?.click();
@@ -690,16 +740,14 @@ conteudo.addEventListener('click', async (e) => {
     desenharLista();
     return desenharEditor();
   }
+  if (alvo.closest('[data-resumir-nota]')) return resumirNota(n);
   if (alvo.closest('[data-excluir-nota]')) {
-    if (!confirm(`Excluir a nota "${n.titulo}"?`)) return;
     clearTimeout(N.timer);
     N.sujo = false;
-    await chamar('excluirNota', n.id);
     const visiveis = notasVisiveis();
     const pos = visiveis.findIndex((x) => x.id === n.id);
     N.notaId = (visiveis[pos + 1] ?? visiveis[pos - 1])?.id ?? null;
-    mostrarToast('Nota excluída.', 'ok');
-    return renderNotas();
+    return excluirComDesfazer('excluirNota', n.id, `Nota "${n.titulo}" excluída.`);
   }
 });
 
@@ -837,11 +885,9 @@ modalCaixa.addEventListener('click', async (e) => {
   const id = Number(excluir.dataset.excluirColecao);
   const qtd = N.notas.filter((n) => n.colecao_id === id).length;
   if (!confirm(qtd ? `Excluir a coleção e as ${qtd} nota(s) dentro dela?` : 'Excluir esta coleção?')) return;
-  await chamar('excluirColecao', id);
   if (N.filtro === `c:${id}`) N.filtro = 'todas';
   fecharModal();
-  mostrarToast('Coleção excluída.', 'ok');
-  renderNotas();
+  await excluirComDesfazer('excluirColecao', id, 'Coleção excluída.');
 });
 
 window.addEventListener('hashchange', () => salvarNotaAgora());

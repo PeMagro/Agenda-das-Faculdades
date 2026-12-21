@@ -62,6 +62,8 @@ async function abrirJanelaNuvem() {
       ${htmlStatusNuvem(s)}
       <p><b>App do iPhone:</b> abra este link no Safari, entre com a mesma conta e toque em Compartilhar → "Adicionar à Tela de Início".</p>
       <div class="nuvem-link"><code>${esc(s.link)}</code><button type="button" class="btn btn-pequeno" data-nuvem-copiar>Copiar</button><button type="button" class="btn btn-pequeno" data-nuvem-abrir>Abrir</button></div>
+      <p><b>Calendário do iPhone:</b> provas, trabalhos e lembretes aparecendo no app Calendário (atualiza sozinho). O jeito mais fácil é pelo próprio iPhone: no app da Agenda, Mais &gt; Calendário do iPhone.</p>
+      <div class="nuvem-link" id="nuvem-calendario"><button type="button" class="btn btn-pequeno" data-calendario-gerar>Mostrar o link do calendário</button></div>
       <div class="modal-acoes">
         <button type="button" class="btn btn-perigo" data-nuvem-sair>Desconectar</button>
         <span class="espaco"></span>
@@ -112,6 +114,24 @@ modalCaixa.addEventListener('click', async (e) => {
     mostrarToast('Link copiado.', 'ok');
   }
   if (alvo.closest('[data-nuvem-abrir]')) window.api.nuvem.abrirLink();
+  const gerar = alvo.closest('[data-calendario-gerar], [data-calendario-novo]');
+  if (gerar) {
+    const novo = 'calendarioNovo' in gerar.dataset;
+    if (novo && !confirm('Gerar um link novo? O link antigo para de funcionar e o calendário precisa ser assinado de novo no iPhone.')) return;
+    try {
+      const c = await window.api.nuvem.calendario({ novo });
+      document.getElementById('nuvem-calendario').innerHTML = `<code>${esc(c.webcal)}</code><button type="button" class="btn btn-pequeno" data-copiar-texto="${esc(c.webcal)}">Copiar</button><button type="button" class="btn btn-pequeno btn-leve" data-calendario-novo title="Invalida o link atual (use se ele vazou)">Trocar link</button>`;
+    } catch (erro) { mostrarToast(erro.message); }
+  }
+  const copiarTexto = alvo.closest('[data-copiar-texto]');
+  if (copiarTexto) {
+    const area = Object.assign(document.createElement('textarea'), { value: copiarTexto.dataset.copiarTexto });
+    document.body.append(area);
+    area.select();
+    document.execCommand('copy');
+    area.remove();
+    mostrarToast('Link copiado. Ele é secreto: quem tiver o link vê suas provas e lembretes.', 'ok');
+  }
   if (alvo.closest('[data-nuvem-sair]')) {
     if (!confirm('Desconectar deste computador? Os dados continuam aqui e na nuvem; só param de sincronizar.')) return;
     desenharBotaoNuvem(await window.api.nuvem.sair());

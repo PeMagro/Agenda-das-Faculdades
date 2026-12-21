@@ -166,6 +166,54 @@ const TIPOS_RICE = new Set(['rpt', 'int', 'cnv', 'ext']);
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 const RE_HORA = /^\d{2}:\d{2}$/;
 const RE_COR = /^#[0-9a-fA-F]{6}$/;
+const PRIORIDADES = new Set([1, 2, 3]); // P1 (mais alta) a P3; NULL = sem prioridade
+const REPETICOES = new Set(['diaria', 'dias_uteis', 'semanal', 'quinzenal', 'mensal']);
+const RE_DIAS_AULA = /^[0-6](,[0-6]){0,6}$/;
+// Tabelas de tarefa: prioridade, repetição e "gerada_de" (uid da tarefa que, ao ser concluída, criou esta).
+const TABELAS_TAREFA = ['atividade', 'tarefa_rice', 'tarefa_avulsa'];
+
+const p2 = (n) => String(n).padStart(2, '0');
+const isoLocal = (d) => `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
+const deISO = (s) => { const [a, m, d] = s.split('-').map(Number); return new Date(a, m - 1, d); };
+
+// Próxima data de uma tarefa que se repete (a partir da data dela, nunca no passado).
+function proximaData(data, repetir, hoje = isoLocal(new Date())) {
+  const avancar = (s) => {
+    const d = deISO(s);
+    if (repetir === 'diaria') d.setDate(d.getDate() + 1);
+    else if (repetir === 'dias_uteis') { do d.setDate(d.getDate() + 1); while (d.getDay() === 0 || d.getDay() === 6); }
+    else if (repetir === 'semanal') d.setDate(d.getDate() + 7);
+    else if (repetir === 'quinzenal') d.setDate(d.getDate() + 14);
+    else if (repetir === 'mensal') {
+      const dia = d.getDate();
+      d.setDate(1);
+      d.setMonth(d.getMonth() + 1);
+      d.setDate(Math.min(dia, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    }
+    return isoLocal(d);
+  };
+  let n = avancar(data);
+  for (let i = 0; n < hoje && i < 2000; i++) n = avancar(n);
+  return n;
+}
+
+// Média ponderada das avaliações (provas e trabalhos) de uma matéria e quanto falta para a média mínima.
+function calcularMedia(avaliacoes, minima) {
+  const alvo = minima ?? 6;
+  let somaNotas = 0; let pesoComNota = 0; let pesoSemNota = 0;
+  for (const a of avaliacoes) {
+    const peso = a.peso ?? 1;
+    if (a.nota_obtida != null) { somaNotas += a.nota_obtida * peso; pesoComNota += peso; } else pesoSemNota += peso;
+  }
+  const media = pesoComNota ? somaNotas / pesoComNota : null;
+  const pesoTotal = pesoComNota + pesoSemNota;
+  let precisa = null;
+  if (pesoSemNota > 0 && pesoTotal > 0) precisa = Math.max(0, (alvo * pesoTotal - somaNotas) / pesoSemNota);
+  const situacao = !avaliacoes.length ? 'sem_avaliacoes'
+    : pesoSemNota === 0 ? (media >= alvo ? 'aprovado' : 'abaixo')
+      : precisa === 0 ? 'garantido' : 'em_andamento';
+  return { media, precisa, minima: alvo, situacao, total: avaliacoes.length, comNota: avaliacoes.filter((a) => a.nota_obtida != null).length };
+}
 
 // Tabelas que vão para a nuvem, na ordem em que podem ser criadas (pais antes dos filhos).
 // Chats com o Claude (agente, mensagem) ficam só no computador.
@@ -203,6 +251,26 @@ function emConjunto(valor, conjunto, campo) {
 // Campo opcional: vazio vira NULL; preenchido precisa estar no conjunto.
 function opcionalEm(valor, conjunto, campo) {
   return valor == null || valor === '' ? null : emConjunto(valor, conjunto, campo);
+}
+
+function prioridade(valor) {
+  if (valor == null || valor === '' || valor === '0') return null;
+  const n = Number(valor);
+  if (!PRIORIDADES.has(n)) throw new Error('Prioridade inválida.');
+  return n;
+}
+
+function decimalOpcional(valor, campo, { min = 0, max = 1000 } = {}) {
+  if (valor == null || String(valor).trim() === '') return null;
+  const n = Number(String(valor).replace(',', '.'));
+  if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${campo} inválido(a).`);
+  return Math.round(n * 100) / 100;
+}
+
+function horaOpcional(valor) {
+  const limpo = typeof valor === 'string' ? valor.trim() : '';
+  if (limpo && !RE_HORA.test(limpo)) throw new Error('Hora inválida.');
+  return limpo || null;
 }
 
 function dataOpcional(valor, campo) {
@@ -298,6 +366,22 @@ class Banco {
       }
       this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${tabela}_nota ON ${tabela}(nota_id)`);
     }
+
+    // v1.3: prioridade, repetição, notas/pesos de avaliações, hora do lembrete, horário das aulas.
+    const novas = {
+      atividade: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT', 'peso REAL', 'nota_obtida REAL'],
+      tarefa_rice: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT'],
+      tarefa_avulsa: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT'],
+      lembrete: ['hora TEXT'],
+      materia: ['aula_dias TEXT', 'aula_inicio TEXT', 'aula_fim TEXT', 'media_minima REAL'],
+    };
+    for (const [tabela, defs] of Object.entries(novas)) {
+      const cols = this.db.prepare(`PRAGMA table_info(${tabela})`).all().map((c) => c.name);
+      for (const def of defs) if (!cols.includes(def.split(' ')[0])) this.db.exec(`ALTER TABLE ${tabela} ADD COLUMN ${def}`);
+    }
+    for (const t of TABELAS_TAREFA) this.db.exec(`CREATE INDEX IF NOT EXISTS idx_${t}_gerada ON ${t}(gerada_de)`);
+    // Avisos já mostrados neste computador (não repete a mesma notificação).
+    this.db.exec('CREATE TABLE IF NOT EXISTS aviso_enviado (chave TEXT PRIMARY KEY, em TEXT NOT NULL)');
   }
 
   // v1.1 tinha projeto (trabalhando/futuro/finalizado) e rice (em_progresso/concluido/block, comentario).
@@ -378,7 +462,13 @@ class Banco {
     `).all();
 
     const materiasPorSemestre = new Map();
+    const avaliacoes = new Map();
+    for (const a of this.db.prepare("SELECT materia_id, peso, nota_obtida FROM atividade WHERE tipo <> 'tarefa'").all()) {
+      if (!avaliacoes.has(a.materia_id)) avaliacoes.set(a.materia_id, []);
+      avaliacoes.get(a.materia_id).push(a);
+    }
     for (const m of materias) {
+      m.medias = calcularMedia(avaliacoes.get(m.id) ?? [], m.media_minima);
       if (!materiasPorSemestre.has(m.semestre_id)) materiasPorSemestre.set(m.semestre_id, []);
       materiasPorSemestre.get(m.semestre_id).push(m);
     }
@@ -447,7 +537,7 @@ class Banco {
 
   listarMateriasParaSelecao() {
     return this.db.prepare(`
-      SELECT m.id, m.nome, m.professor, m.status,
+      SELECT m.id, m.nome, m.professor, m.status, m.aula_dias, m.aula_inicio, m.aula_fim, m.media_minima,
              s.id AS semestre_id, s.numero AS semestre_numero, s.status AS semestre_status,
              f.id AS faculdade_id, f.nome AS faculdade_nome, f.cor AS faculdade_cor
       FROM materia m
@@ -468,12 +558,46 @@ class Banco {
     return Number(lastInsertRowid);
   }
 
-  atualizarMateria({ id, nome, professor, status }) {
-    this.db.prepare('UPDATE materia SET nome = ?, professor = ?, status = ? WHERE id = ?').run(
+  // Dias da aula: "1,3" (0 = domingo … 6 = sábado). Horário e média mínima são opcionais.
+  atualizarMateria({ id, nome, professor, status, aulaDias, aulaInicio, aulaFim, mediaMinima }) {
+    const dias = Array.isArray(aulaDias) ? aulaDias.join(',') : String(aulaDias ?? '').trim();
+    if (dias && !RE_DIAS_AULA.test(dias)) throw new Error('Dias de aula inválidos.');
+    const diasOrdenados = dias ? [...new Set(dias.split(',').map(Number))].sort().join(',') : null;
+    this.db.prepare(`
+      UPDATE materia SET nome = ?, professor = ?, status = ?, aula_dias = ?, aula_inicio = ?, aula_fim = ?, media_minima = ?
+      WHERE id = ?`).run(
       texto(nome, 'Nome da matéria', { max: 120 }),
       texto(professor, 'Professor', { obrigatorio: false, max: 120 }),
       emConjunto(status, STATUS_CURSO, 'Status'),
+      diasOrdenados,
+      horaOpcional(aulaInicio),
+      horaOpcional(aulaFim),
+      decimalOpcional(mediaMinima, 'Média mínima', { max: 100 }),
       inteiro(id, 'Matéria'),
+    );
+  }
+
+  // Matéria com as avaliações (provas e trabalhos), a média e quanto falta para passar.
+  obterMateriaDetalhe(id) {
+    const m = this.db.prepare(`
+      SELECT m.*, s.numero AS semestre_numero, s.status AS semestre_status,
+             f.id AS faculdade_id, f.nome AS faculdade_nome, f.cor AS faculdade_cor
+      FROM materia m JOIN semestre s ON s.id = m.semestre_id JOIN faculdade f ON f.id = s.faculdade_id
+      WHERE m.id = ?`).get(inteiro(id, 'Matéria'));
+    if (!m) throw new Error('Matéria não encontrada.');
+    const atividades = this.db.prepare(`
+      SELECT id, tipo, titulo, data, hora, status, peso, nota_obtida FROM atividade
+      WHERE materia_id = ? ORDER BY data, hora IS NULL, hora`).all(m.id);
+    const avaliacoes = atividades.filter((a) => a.tipo !== 'tarefa');
+    return { ...m, atividades, avaliacoes, medias: calcularMedia(avaliacoes, m.media_minima) };
+  }
+
+  // Nota e peso de uma prova/trabalho (editados direto na janela da matéria).
+  definirNotaAtividade({ id, notaObtida, peso }) {
+    this.db.prepare('UPDATE atividade SET nota_obtida = ?, peso = ? WHERE id = ?').run(
+      decimalOpcional(notaObtida, 'Nota'),
+      decimalOpcional(peso, 'Peso', { min: 0.01, max: 100 }),
+      inteiro(id, 'Atividade'),
     );
   }
 
@@ -526,38 +650,71 @@ class Banco {
     return linha;
   }
 
-  _validarAtividade({ materiaId, tipo, titulo, descricao, data, hora }) {
+  _validarAtividade({ materiaId, tipo, titulo, descricao, data, hora, prioridade: prio, repetir, peso, notaObtida }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
-    const horaLimpa = hora ? hora.trim() : '';
-    if (horaLimpa && !RE_HORA.test(horaLimpa)) throw new Error('Hora inválida.');
+    const tipoLimpo = emConjunto(tipo, TIPOS, 'Tipo');
     return {
       materiaId: inteiro(materiaId, 'Matéria'),
-      tipo: emConjunto(tipo, TIPOS, 'Tipo'),
+      tipo: tipoLimpo,
       titulo: texto(titulo, 'Título', { max: 200 }),
       descricao: texto(descricao, 'Descrição', { obrigatorio: false, max: 5000 }),
       data,
-      hora: horaLimpa || null,
+      hora: horaOpcional(hora),
+      prioridade: prioridade(prio),
+      repetir: opcionalEm(repetir, REPETICOES, 'Repetição'),
+      // Nota e peso só valem para provas e trabalhos (entram na média da matéria).
+      peso: tipoLimpo === 'tarefa' ? null : decimalOpcional(peso, 'Peso', { min: 0.01, max: 100 }),
+      notaObtida: tipoLimpo === 'tarefa' ? null : decimalOpcional(notaObtida, 'Nota'),
     };
   }
 
   criarAtividade(dados) {
     const v = this._validarAtividade(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO atividade (materia_id, tipo, titulo, descricao, data, hora, nota_id) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null);
+      .prepare(`INSERT INTO atividade (materia_id, tipo, titulo, descricao, data, hora, nota_id, prioridade, repetir, peso, nota_obtida)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null,
+        v.prioridade, v.repetir, v.peso, v.notaObtida);
     return Number(lastInsertRowid);
   }
 
   atualizarAtividade(dados) {
     const v = this._validarAtividade(dados);
     this.db
-      .prepare('UPDATE atividade SET materia_id = ?, tipo = ?, titulo = ?, descricao = ?, data = ?, hora = ? WHERE id = ?')
-      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, inteiro(dados.id, 'Atividade'));
+      .prepare(`UPDATE atividade SET materia_id = ?, tipo = ?, titulo = ?, descricao = ?, data = ?, hora = ?,
+                prioridade = ?, repetir = ?, peso = ?, nota_obtida = ? WHERE id = ?`)
+      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, v.peso, v.notaObtida,
+        inteiro(dados.id, 'Atividade'));
   }
 
   definirStatusAtividade({ id, status }) {
-    this.db.prepare('UPDATE atividade SET status = ? WHERE id = ?')
-      .run(emConjunto(status, STATUS_ATIVIDADE, 'Status'), inteiro(id, 'Atividade'));
+    return this._definirStatusTarefa('atividade', id, status);
+  }
+
+  // ---------- Conclusão e repetição (vale para atividade, tarefa_rice e tarefa_avulsa) ----------
+  // Concluir uma tarefa que se repete cria a próxima (com gerada_de = uid desta);
+  // reabrir apaga essa próxima se ela ainda estiver pendente. Devolve { proximaData } quando cria.
+  _definirStatusTarefa(tabela, id, status) {
+    const idLimpo = inteiro(id, 'Tarefa');
+    const st = emConjunto(status, STATUS_ATIVIDADE, 'Status');
+    return this._transacao(() => {
+      const antes = this.db.prepare(`SELECT * FROM ${tabela} WHERE id = ?`).get(idLimpo);
+      if (!antes) throw new Error('Tarefa não encontrada.');
+      this.db.prepare(`UPDATE ${tabela} SET status = ? WHERE id = ?`).run(st, idLimpo);
+      if (!antes.repetir || !antes.uid || antes.status === st) return {};
+      if (st === 'pendente') {
+        this.db.prepare(`DELETE FROM ${tabela} WHERE gerada_de = ? AND status = 'pendente'`).run(antes.uid);
+        return {};
+      }
+      if (this.db.prepare(`SELECT 1 FROM ${tabela} WHERE gerada_de = ?`).get(antes.uid)) return {};
+      const data = proximaData(antes.data, antes.repetir);
+      const pular = new Set(['id', 'uid', 'modificado_em', 'status', 'criada_em', 'gerada_de', 'nota_obtida']);
+      const cols = Object.keys(antes).filter((c) => !pular.has(c));
+      const valores = cols.map((c) => (c === 'data' ? data : antes[c]));
+      this.db.prepare(`INSERT INTO ${tabela} (${cols.join(', ')}, status, gerada_de) VALUES (${cols.map(() => '?').join(', ')}, 'pendente', ?)`)
+        .run(...valores, antes.uid);
+      return { proximaData: data };
+    });
   }
 
   excluirAtividade(id) {
@@ -596,38 +753,37 @@ class Banco {
     return linha;
   }
 
-  _validarTarefaAvulsa({ titulo, descricao, data, hora, notaId }) {
+  _validarTarefaAvulsa({ titulo, descricao, data, hora, notaId, prioridade: prio, repetir }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
-    const horaLimpa = hora ? hora.trim() : '';
-    if (horaLimpa && !RE_HORA.test(horaLimpa)) throw new Error('Hora inválida.');
     const nota = notaId ? inteiro(notaId, 'Nota') : null;
     if (nota && !this.db.prepare('SELECT 1 FROM nota WHERE id = ?').get(nota)) throw new Error('Nota não encontrada.');
     return {
       titulo: texto(titulo, 'Título', { max: 200 }),
       descricao: texto(descricao, 'Descrição', { obrigatorio: false, max: 5000 }),
       data,
-      hora: horaLimpa || null,
+      hora: horaOpcional(hora),
       notaId: nota,
+      prioridade: prioridade(prio),
+      repetir: opcionalEm(repetir, REPETICOES, 'Repetição'),
     };
   }
 
   criarTarefaAvulsa(dados) {
     const v = this._validarTarefaAvulsa(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO tarefa_avulsa (titulo, descricao, data, hora, nota_id) VALUES (?, ?, ?, ?, ?)')
-      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId);
+      .prepare('INSERT INTO tarefa_avulsa (titulo, descricao, data, hora, nota_id, prioridade, repetir) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir);
     return Number(lastInsertRowid);
   }
 
   atualizarTarefaAvulsa(dados) {
     const v = this._validarTarefaAvulsa(dados);
-    this.db.prepare('UPDATE tarefa_avulsa SET titulo = ?, descricao = ?, data = ?, hora = ?, nota_id = ? WHERE id = ?')
-      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, inteiro(dados.id, 'Tarefa'));
+    this.db.prepare('UPDATE tarefa_avulsa SET titulo = ?, descricao = ?, data = ?, hora = ?, nota_id = ?, prioridade = ?, repetir = ? WHERE id = ?')
+      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir, inteiro(dados.id, 'Tarefa'));
   }
 
   definirStatusTarefaAvulsa({ id, status }) {
-    this.db.prepare('UPDATE tarefa_avulsa SET status = ? WHERE id = ?')
-      .run(emConjunto(status, STATUS_ATIVIDADE, 'Status'), inteiro(id, 'Tarefa'));
+    return this._definirStatusTarefa('tarefa_avulsa', id, status);
   }
 
   excluirTarefaAvulsa(id) {
@@ -669,13 +825,13 @@ class Banco {
   listarLembretes({ inicio, fim }) {
     if (!RE_DATA.test(inicio) || !RE_DATA.test(fim)) throw new Error('Período inválido.');
     return this.db
-      .prepare(`${this._selectLembrete()} WHERE l.data BETWEEN ? AND ? ORDER BY l.data, l.titulo`)
+      .prepare(`${this._selectLembrete()} WHERE l.data BETWEEN ? AND ? ORDER BY l.data, l.hora IS NULL, l.hora, l.titulo`)
       .all(inicio, fim);
   }
 
   listarLembretesPendentes() {
     return this.db
-      .prepare(`${this._selectLembrete()} WHERE l.status = 'pendente' ORDER BY l.data, l.titulo`)
+      .prepare(`${this._selectLembrete()} WHERE l.status = 'pendente' ORDER BY l.data, l.hora IS NULL, l.hora, l.titulo`)
       .all();
   }
 
@@ -685,7 +841,7 @@ class Banco {
     return linha;
   }
 
-  _validarLembrete({ faculdadeId, materiaId, titulo, descricao, data }) {
+  _validarLembrete({ faculdadeId, materiaId, titulo, descricao, data, hora }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
     const fid = inteiro(faculdadeId, 'Faculdade');
     let mid = null;
@@ -702,22 +858,23 @@ class Banco {
       titulo: texto(titulo, 'Título', { max: 200 }),
       descricao: texto(descricao, 'Descrição', { obrigatorio: false, max: 5000 }),
       data,
+      hora: horaOpcional(hora),
     };
   }
 
   criarLembrete(dados) {
     const v = this._validarLembrete(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO lembrete (faculdade_id, materia_id, titulo, descricao, data) VALUES (?, ?, ?, ?, ?)')
-      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data);
+      .prepare('INSERT INTO lembrete (faculdade_id, materia_id, titulo, descricao, data, hora) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora);
     return Number(lastInsertRowid);
   }
 
   atualizarLembrete(dados) {
     const v = this._validarLembrete(dados);
     this.db
-      .prepare('UPDATE lembrete SET faculdade_id = ?, materia_id = ?, titulo = ?, descricao = ?, data = ? WHERE id = ?')
-      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, inteiro(dados.id, 'Lembrete'));
+      .prepare('UPDATE lembrete SET faculdade_id = ?, materia_id = ?, titulo = ?, descricao = ?, data = ?, hora = ? WHERE id = ?')
+      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora, inteiro(dados.id, 'Lembrete'));
   }
 
   definirStatusLembrete({ id, status }) {
@@ -936,37 +1093,36 @@ class Banco {
     return linha;
   }
 
-  _validarTarefaRice({ riceId, titulo, descricao, data, hora }) {
+  _validarTarefaRice({ riceId, titulo, descricao, data, hora, prioridade: prio, repetir }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data de entrega inválida.');
-    const horaLimpa = hora ? hora.trim() : '';
-    if (horaLimpa && !RE_HORA.test(horaLimpa)) throw new Error('Hora inválida.');
     return {
       riceId: inteiro(riceId, 'RICE'),
       titulo: texto(titulo, 'Título', { max: 200 }),
       descricao: texto(descricao, 'Descrição', { obrigatorio: false, max: 5000 }),
       data,
-      hora: horaLimpa || null,
+      hora: horaOpcional(hora),
+      prioridade: prioridade(prio),
+      repetir: opcionalEm(repetir, REPETICOES, 'Repetição'),
     };
   }
 
   criarTarefaRice(dados) {
     const v = this._validarTarefaRice(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO tarefa_rice (rice_id, titulo, descricao, data, hora, nota_id) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null);
+      .prepare('INSERT INTO tarefa_rice (rice_id, titulo, descricao, data, hora, nota_id, prioridade, repetir) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null, v.prioridade, v.repetir);
     return Number(lastInsertRowid);
   }
 
   atualizarTarefaRice(dados) {
     const v = this._validarTarefaRice(dados);
     this.db
-      .prepare('UPDATE tarefa_rice SET rice_id = ?, titulo = ?, descricao = ?, data = ?, hora = ? WHERE id = ?')
-      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, inteiro(dados.id, 'Tarefa'));
+      .prepare('UPDATE tarefa_rice SET rice_id = ?, titulo = ?, descricao = ?, data = ?, hora = ?, prioridade = ?, repetir = ? WHERE id = ?')
+      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, inteiro(dados.id, 'Tarefa'));
   }
 
   definirStatusTarefaRice({ id, status }) {
-    this.db.prepare('UPDATE tarefa_rice SET status = ? WHERE id = ?')
-      .run(emConjunto(status, STATUS_ATIVIDADE, 'Status'), inteiro(id, 'Tarefa'));
+    return this._definirStatusTarefa('tarefa_rice', id, status);
   }
 
   excluirTarefaRice(id) {
@@ -1115,6 +1271,203 @@ class Banco {
     this.db.prepare('DELETE FROM nota WHERE id = ?').run(inteiro(id, 'Nota'));
   }
 
+  // ---------- Busca geral (Ctrl+K) ----------
+
+  buscar(termo) {
+    const limpo = typeof termo === 'string' ? termo.trim().slice(0, 100) : '';
+    if (limpo.length < 2) return [];
+    const like = `%${limpo.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+    const q = (sql, ...extra) => this.db.prepare(sql).all(like, ...extra);
+    const resultados = [
+      ...q(`SELECT 'atividade' AS tipo, a.id, a.titulo, a.data, a.status, a.tipo AS subtipo, m.nome AS onde, f.cor
+            FROM atividade a JOIN materia m ON m.id = a.materia_id JOIN semestre s ON s.id = m.semestre_id JOIN faculdade f ON f.id = s.faculdade_id
+            WHERE a.titulo LIKE ? ESCAPE '\\' OR a.descricao LIKE ?1 ESCAPE '\\' ORDER BY a.status, a.data DESC LIMIT 15`),
+      ...q(`SELECT 'tarefa_rice' AS tipo, t.id, t.titulo, t.data, t.status, NULL AS subtipo, r.nome AS onde, p.cor
+            FROM tarefa_rice t JOIN rice r ON r.id = t.rice_id JOIN projeto p ON p.id = r.projeto_id
+            WHERE t.titulo LIKE ? ESCAPE '\\' OR t.descricao LIKE ?1 ESCAPE '\\' ORDER BY t.status, t.data DESC LIMIT 10`),
+      ...q(`SELECT 'tarefa_avulsa' AS tipo, t.id, t.titulo, t.data, t.status, NULL AS subtipo, n.titulo AS onde, NULL AS cor
+            FROM tarefa_avulsa t LEFT JOIN nota n ON n.id = t.nota_id
+            WHERE t.titulo LIKE ? ESCAPE '\\' OR t.descricao LIKE ?1 ESCAPE '\\' ORDER BY t.status, t.data DESC LIMIT 10`),
+      ...q(`SELECT 'lembrete' AS tipo, l.id, l.titulo, l.data, l.status, NULL AS subtipo, f.nome AS onde, f.cor
+            FROM lembrete l JOIN faculdade f ON f.id = l.faculdade_id
+            WHERE l.titulo LIKE ? ESCAPE '\\' OR l.descricao LIKE ?1 ESCAPE '\\' ORDER BY l.status, l.data DESC LIMIT 10`),
+      ...q(`SELECT 'nota' AS tipo, n.id, n.titulo, NULL AS data, NULL AS status, NULL AS subtipo, c.nome AS onde, NULL AS cor
+            FROM nota n JOIN colecao c ON c.id = n.colecao_id
+            WHERE n.titulo LIKE ? ESCAPE '\\' OR n.conteudo LIKE ?1 ESCAPE '\\' ORDER BY n.atualizada_em DESC LIMIT 10`),
+      ...q(`SELECT 'materia' AS tipo, m.id, m.nome AS titulo, NULL AS data, m.status, NULL AS subtipo, f.nome || ' · Semestre ' || s.numero AS onde, f.cor
+            FROM materia m JOIN semestre s ON s.id = m.semestre_id JOIN faculdade f ON f.id = s.faculdade_id
+            WHERE m.nome LIKE ? ESCAPE '\\' OR m.professor LIKE ?1 ESCAPE '\\' LIMIT 8`),
+      ...q(`SELECT 'rice' AS tipo, r.id, r.nome AS titulo, r.due_date AS data, r.status, r.tipo AS subtipo, p.nome AS onde, p.cor
+            FROM rice r JOIN projeto p ON p.id = r.projeto_id
+            WHERE r.nome LIKE ? ESCAPE '\\' OR r.descricao LIKE ?1 ESCAPE '\\' LIMIT 8`),
+    ];
+    return resultados;
+  }
+
+  // ---------- Painel do semestre ----------
+
+  painel() {
+    const hoje = isoLocal(new Date());
+    const daqui = (n) => { const d = new Date(); d.setDate(d.getDate() + n); return isoLocal(d); };
+    const semestres = this.db.prepare(`
+      SELECT s.id, s.numero, f.id AS faculdade_id, f.nome AS faculdade_nome, f.cor AS faculdade_cor
+      FROM semestre s JOIN faculdade f ON f.id = s.faculdade_id
+      WHERE s.status = 'cursando' ORDER BY f.nome, s.numero`).all();
+    const materiasDe = this.db.prepare("SELECT * FROM materia WHERE semestre_id = ? AND status <> 'concluido' ORDER BY nome COLLATE NOCASE");
+    const atividadesDe = this.db.prepare('SELECT id, tipo, titulo, data, hora, status, peso, nota_obtida FROM atividade WHERE materia_id = ? ORDER BY data, hora');
+    for (const s of semestres) {
+      s.materias = materiasDe.all(s.id).map((m) => {
+        const atividades = atividadesDe.all(m.id);
+        const avaliacoes = atividades.filter((a) => a.tipo !== 'tarefa');
+        return {
+          ...m,
+          total: atividades.length,
+          concluidas: atividades.filter((a) => a.status === 'concluida').length,
+          atrasadas: atividades.filter((a) => a.status === 'pendente' && a.data < hoje).length,
+          proxima: avaliacoes.find((a) => a.status === 'pendente' && a.data >= hoje) ?? null,
+          medias: calcularMedia(avaliacoes, m.media_minima),
+        };
+      });
+    }
+    const avaliacoes = this.db.prepare(`${this._selectAtividade()}
+      WHERE a.tipo <> 'tarefa' AND a.status = 'pendente' AND a.data BETWEEN ? AND ? ORDER BY a.data, a.hora`).all(hoje, daqui(45));
+
+    // Carga: itens pendentes por semana (segunda a domingo) nas próximas 6 semanas.
+    const segunda = new Date(); segunda.setDate(segunda.getDate() - ((segunda.getDay() + 6) % 7));
+    const semanas = [];
+    for (let i = 0; i < 6; i++) {
+      const ini = new Date(segunda); ini.setDate(segunda.getDate() + i * 7);
+      const fim = new Date(ini); fim.setDate(ini.getDate() + 6);
+      semanas.push({ inicio: isoLocal(ini), fim: isoLocal(fim), prova: 0, trabalho: 0, tarefa: 0, projeto: 0, outros: 0 });
+    }
+    const contar = (sql, campo) => {
+      for (const r of this.db.prepare(sql).all(semanas[0].inicio, semanas[5].fim)) {
+        const sem = semanas.find((w) => r.data >= w.inicio && r.data <= w.fim);
+        if (sem) sem[campo(r)] += 1;
+      }
+    };
+    contar("SELECT data, tipo FROM atividade WHERE status = 'pendente' AND data BETWEEN ? AND ?", (r) => r.tipo);
+    contar("SELECT data FROM tarefa_rice WHERE status = 'pendente' AND data BETWEEN ? AND ?", () => 'projeto');
+    contar("SELECT data FROM tarefa_avulsa WHERE status = 'pendente' AND data BETWEEN ? AND ?", () => 'outros');
+    contar("SELECT data FROM lembrete WHERE status = 'pendente' AND data BETWEEN ? AND ?", () => 'outros');
+
+    const diaSemana = new Date().getDay();
+    const aulasHoje = this.db.prepare(`
+      SELECT m.id, m.nome, m.aula_inicio, m.aula_fim, m.aula_dias, f.cor AS faculdade_cor, f.nome AS faculdade_nome
+      FROM materia m JOIN semestre s ON s.id = m.semestre_id JOIN faculdade f ON f.id = s.faculdade_id
+      WHERE m.status = 'cursando' AND m.aula_dias IS NOT NULL ORDER BY m.aula_inicio IS NULL, m.aula_inicio`).all()
+      .filter((m) => m.aula_dias.split(',').map(Number).includes(diaSemana));
+
+    const contarPendentes = (cond) => ['atividade', 'tarefa_rice', 'tarefa_avulsa', 'lembrete']
+      .reduce((n, t) => n + this.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE status = 'pendente' AND ${cond}`).get(hoje).n, 0);
+    return {
+      hoje,
+      paraHoje: contarPendentes('data = ?'),
+      atrasadas: contarPendentes('data < ?'),
+      semestres,
+      avaliacoes,
+      semanas,
+      aulasHoje,
+    };
+  }
+
+  // ---------- Avisos (notificações do computador) ----------
+
+  // Pendências entre duas datas, num formato só, para montar as notificações.
+  itensParaAvisar({ inicio, fim }) {
+    if (!RE_DATA.test(inicio) || !RE_DATA.test(fim)) throw new Error('Período inválido.');
+    return [
+      ...this.db.prepare(`SELECT 'atividade' AS origem, a.id, a.uid, a.titulo, a.data, a.hora, a.tipo, m.nome AS onde
+        FROM atividade a JOIN materia m ON m.id = a.materia_id WHERE a.status = 'pendente' AND a.data BETWEEN ? AND ?`).all(inicio, fim),
+      ...this.db.prepare(`SELECT 'rice' AS origem, t.id, t.uid, t.titulo, t.data, t.hora, 'projeto' AS tipo, r.nome AS onde
+        FROM tarefa_rice t JOIN rice r ON r.id = t.rice_id WHERE t.status = 'pendente' AND t.data BETWEEN ? AND ?`).all(inicio, fim),
+      ...this.db.prepare(`SELECT 'avulsa' AS origem, t.id, t.uid, t.titulo, t.data, t.hora, 'avulsa' AS tipo, n.titulo AS onde
+        FROM tarefa_avulsa t LEFT JOIN nota n ON n.id = t.nota_id WHERE t.status = 'pendente' AND t.data BETWEEN ? AND ?`).all(inicio, fim),
+      ...this.db.prepare(`SELECT 'lembrete' AS origem, l.id, l.uid, l.titulo, l.data, l.hora, 'lembrete' AS tipo, f.nome AS onde
+        FROM lembrete l JOIN faculdade f ON f.id = l.faculdade_id WHERE l.status = 'pendente' AND l.data BETWEEN ? AND ?`).all(inicio, fim),
+    ];
+  }
+
+  contarAtrasadas(hoje) {
+    return ['atividade', 'tarefa_rice', 'tarefa_avulsa', 'lembrete']
+      .reduce((n, t) => n + this.db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE status = 'pendente' AND data < ?`).get(hoje).n, 0);
+  }
+
+  // Marca o aviso como mostrado; devolve false se ele já tinha sido mostrado antes.
+  registrarAviso(chave) {
+    const { changes } = this.db.prepare("INSERT OR IGNORE INTO aviso_enviado (chave, em) VALUES (?, datetime('now', 'localtime'))").run(String(chave));
+    return changes > 0;
+  }
+
+  limparAvisosAntigos() {
+    this.db.prepare("DELETE FROM aviso_enviado WHERE em < datetime('now', 'localtime', '-10 days')").run();
+  }
+
+  // ---------- Claude: contexto de uma matéria (notas ligadas a ela) ----------
+
+  notasDaMateria(materiaId) {
+    return this.db.prepare('SELECT titulo, conteudo FROM nota WHERE materia_id = ? ORDER BY atualizada_em DESC')
+      .all(inteiro(materiaId, 'Matéria'));
+  }
+
+  // ---------- Excluir com "Desfazer" ----------
+  // Antes de excluir, guarda a linha e tudo o que vai junto (cascatas) e o que só perde o vínculo (SET NULL).
+  // restaurarExclusao() põe tudo de volta com os mesmos ids e uids (e a nuvem recebe de novo).
+
+  _referencias() {
+    if (this._refs) return this._refs;
+    const refs = new Map();
+    const tabelas = this.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE 'sync_%'").all();
+    for (const { name } of tabelas) {
+      for (const fk of this.db.prepare(`PRAGMA foreign_key_list(${name})`).all()) {
+        if (!refs.has(fk.table)) refs.set(fk.table, []);
+        refs.get(fk.table).push({ filho: name, coluna: fk.from, acao: fk.on_delete });
+      }
+    }
+    this._refs = refs;
+    return refs;
+  }
+
+  capturarExclusao(tabela, id) {
+    const refs = this._referencias();
+    const linhas = [];
+    const vinculos = [];
+    const visitar = (t, rowId) => {
+      const linha = this.db.prepare(`SELECT * FROM ${t} WHERE id = ?`).get(rowId);
+      if (!linha) return;
+      linhas.push({ tabela: t, linha });
+      for (const { filho, coluna, acao } of refs.get(t) ?? []) {
+        const ids = this.db.prepare(`SELECT id FROM ${filho} WHERE ${coluna} = ?`).all(rowId).map((r) => r.id);
+        if (acao === 'CASCADE') ids.forEach((i) => visitar(filho, i));
+        else if (acao === 'SET NULL') ids.forEach((i) => vinculos.push({ tabela: filho, id: i, coluna, valor: rowId }));
+      }
+    };
+    visitar(tabela, inteiro(id, 'Registro'));
+    return { linhas, vinculos };
+  }
+
+  restaurarExclusao({ linhas, vinculos } = {}) {
+    if (!Array.isArray(linhas) || !linhas.length) throw new Error('Nada para restaurar.');
+    return this._transacao(() => {
+      for (const { tabela, linha } of linhas) {
+        const cols = Object.keys(linha);
+        this.db.prepare(`INSERT INTO ${tabela} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+          .run(...cols.map((c) => linha[c]));
+      }
+      for (const v of vinculos ?? []) {
+        this.db.prepare(`UPDATE ${v.tabela} SET ${v.coluna} = ? WHERE id = ? AND ${v.coluna} IS NULL`).run(v.valor, v.id);
+      }
+      return linhas.length;
+    });
+  }
+
+  // ---------- Backup ----------
+
+  // Cópia consistente do banco inteiro num arquivo novo (o arquivo não pode existir).
+  copiarPara(caminho) {
+    this.db.prepare('VACUUM INTO ?').run(String(caminho));
+  }
+
   // ---------- Agentes de chat ----------
 
   listarAgentes() {
@@ -1197,4 +1550,4 @@ class Banco {
   }
 }
 
-module.exports = { Banco, TABELAS_SYNC, FKS_SYNC };
+module.exports = { Banco, TABELAS_SYNC, FKS_SYNC, proximaData, calcularMedia };

@@ -7,6 +7,11 @@ const STATUS_CURSO = { pendente: 'Pendente', cursando: 'Cursando', concluido: 'C
 const STATUS_PROJETO = { atual: 'Atual', passado: 'Passado' };
 const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', completed: 'Completed' };
 const TIPOS_RICE = { rpt: 'RPT', int: 'INT', cnv: 'CNV', ext: 'EXT' };
+// Prioridade como no Todoist: P1 é a mais alta; sem prioridade = NULL.
+const PRIORIDADES = { 1: 'P1', 2: 'P2', 3: 'P3' };
+const REPETICOES = { diaria: 'Todo dia', dias_uteis: 'Dias úteis (seg a sex)', semanal: 'Toda semana', quinzenal: 'A cada 2 semanas', mensal: 'Todo mês' };
+const REPETICOES_CURTAS = { diaria: 'diária', dias_uteis: 'dias úteis', semanal: 'semanal', quinzenal: 'quinzenal', mensal: 'mensal' };
+const DIAS_AULA = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 const MODELOS = {
   opus: { rotulo: 'Opus', descricao: 'mais capaz, consome mais do limite do plano' },
   sonnet: { rotulo: 'Sonnet', descricao: 'equilibrado' },
@@ -80,6 +85,23 @@ function mostrarToast(mensagem, tipo = 'erro', acao = null) {
   toast.className = `toast ${tipo}`;
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.add('oculto'), acao ? 7000 : tipo === 'erro' ? 6000 : 2500);
+}
+
+// Exclui e oferece "Desfazer" no aviso (o processo principal guarda o que foi apagado, com as cascatas).
+async function excluirComDesfazer(metodo, id, mensagem) {
+  const r = await chamar(metodo, id);
+  await renderizar();
+  mostrarToast(mensagem, 'ok', r?.desfazer ? {
+    rotulo: 'Desfazer',
+    fn: async () => {
+      try {
+        await window.api.desfazerExclusao(r.desfazer);
+        mostrarToast('Restaurado.', 'ok');
+      } catch (erro) { mostrarToast(erro.message); }
+      renderizar();
+    },
+  } : null);
+  return true;
 }
 
 async function chamar(metodo, args) {
@@ -169,6 +191,7 @@ async function renderizar() {
   switch (nome) {
     case 'tarefas':
     case 'proximas': return renderTarefas(); // 'proximas' = endereço antigo
+    case 'painel': return renderPainel();
     case 'faculdades': return renderFaculdades();
     case 'projetos': return renderProjetos();
     case 'notas': return renderNotas(); // notas.js
@@ -268,7 +291,7 @@ function chipLembrete(l) {
     <button class="chip lembrete tipo-lembrete ${l.status === 'concluida' ? 'concluida' : ''}" data-lembrete="${l.id}"
             title="Lembrete: ${esc(l.titulo)} (${esc(l.faculdade_nome)}${l.materia_nome ? ` · ${esc(l.materia_nome)}` : ''})">
       ${pontoFaculdade(l.faculdade_cor)}
-      <span class="chip-texto">🔔 ${esc(l.titulo)}</span>
+      <span class="chip-texto">🔔 ${l.hora ? `<b>${esc(l.hora)}</b> ` : ''}${esc(l.titulo)}</span>
     </button>`;
 }
 
@@ -336,7 +359,7 @@ async function renderTarefas() {
   const fimJanela = fimJanelaTarefas();
   const pendentes = [...atividades, ...lembretes, ...tarefasRice.map((t) => ({ ...t, origem: 'rice' })), ...ricesPrazo.map(comoItemRice),
     ...avulsas.map((t) => ({ ...t, origem: 'avulsa' }))]
-    .sort((a, b) => a.data.localeCompare(b.data) || (a.hora ?? '99').localeCompare(b.hora ?? '99') || a.titulo?.localeCompare?.(b.titulo ?? '') || 0);
+    .sort(compararItens);
   const atrasadas = pendentes.filter((i) => i.data < hoje);
   const deHoje = pendentes.filter((i) => i.data === hoje);
   const proximos = pendentes.filter((i) => i.data > hoje && i.data <= fimJanela);
@@ -440,6 +463,12 @@ function secaoProximos(hoje, fimJanela, porDia) {
     </section>`;
 }
 
+// Ordem dentro de cada dia: prioridade (P1 primeiro), depois hora, depois título.
+function compararItens(a, b) {
+  return a.data.localeCompare(b.data) || (a.prioridade ?? 9) - (b.prioridade ?? 9)
+    || (a.hora ?? '99').localeCompare(b.hora ?? '99') || String(a.titulo ?? '').localeCompare(String(b.titulo ?? ''));
+}
+
 const botaoAdicionar = (data) => `<button class="tarefas-adicionar" data-nova="${data}"><span>+</span> Adicionar tarefa</button>`;
 
 // Uma linha no estilo Todoist: círculo para concluir, título, detalhes embaixo e o "onde" à direita.
@@ -468,14 +497,16 @@ function linhaTarefa(item, { mostrarData = false } = {}) {
   const descricao = String(item.descricao ?? '').split('\n').find((l) => l.trim()) ?? '';
   const meta = [
     mostrarData ? `<span class="tarefa-data ${atrasada ? 'atrasada' : ''}">📅 ${dataCurta(item.data)}</span>` : '',
+    item.prioridade ? `<span class="tarefa-prio prio-${item.prioridade}" title="Prioridade ${PRIORIDADES[item.prioridade]}">🚩 ${PRIORIDADES[item.prioridade]}</span>` : '',
     item.hora ? `<span class="tarefa-hora">⏰ ${esc(item.hora)}</span>` : '',
+    item.repetir ? `<span class="tarefa-repete" title="Repete: ${esc(REPETICOES[item.repetir] ?? '')}">🔁 ${esc(REPETICOES_CURTAS[item.repetir] ?? '')}</span>` : '',
     `<span class="tarefa-etiqueta">${esc(etiqueta)}</span>`,
     descricao ? `<span class="tarefa-desc">${esc(descricao)}</span>` : '',
   ].filter(Boolean).join('');
   return `
-    <article class="tarefa ${classeTipo} ${concluida ? 'concluida' : ''}" ${atributo}>
+    <article class="tarefa ${classeTipo} ${concluida ? 'concluida' : ''} ${item.prioridade ? `prio-${item.prioridade}` : ''}" ${atributo}>
       <button class="tarefa-check" data-concluir-item="${origem}:${item.id}" ${concluida ? 'data-concluida="1"' : ''} ${origem === 'rice-due' && item.rice_status ? `data-status-anterior="${esc(item.rice_status)}"` : ''}
-              title="${concluida ? 'Reabrir' : origem === 'rice-due' ? 'Marcar RICE como Completed' : 'Concluir'}" aria-label="Concluir"></button>
+              title="${concluida ? 'Reabrir' : origem === 'rice-due' ? 'Marcar RICE como Completed' : `Concluir${item.prioridade ? ` (prioridade ${PRIORIDADES[item.prioridade]})` : ''}`}" aria-label="Concluir"></button>
       <div class="tarefa-corpo">
         <div class="tarefa-titulo">${titulo}</div>
         <div class="tarefa-meta">${meta}</div>
@@ -500,10 +531,10 @@ async function concluirItemTarefa(botao) {
   const id = Number(idTexto);
   const reabrir = botao.dataset.concluida === '1';
   botao.closest('.tarefa')?.classList.add(reabrir ? 'reabrindo' : 'concluindo');
-  await Promise.all([definirConclusaoItem(origem, id, !reabrir), new Promise((r) => setTimeout(r, reabrir ? 0 : 320))]);
+  const [resultado] = await Promise.all([definirConclusaoItem(origem, id, !reabrir), new Promise((r) => setTimeout(r, reabrir ? 0 : 320))]);
   await renderizar();
   if (!reabrir) {
-    mostrarToast('Tarefa concluída.', 'ok', {
+    mostrarToast(resultado?.proximaData ? `Concluída. A próxima ficou para ${dataCurta(resultado.proximaData)}.` : 'Tarefa concluída.', 'ok', {
       rotulo: 'Desfazer',
       fn: async () => { await definirConclusaoItem(origem, id, false, botao.dataset.statusAnterior); renderizar(); },
     });
@@ -662,6 +693,24 @@ function cardFaculdade(f) {
     </section>`;
 }
 
+// "Seg e Qua · 19:00–22:30"
+function textoAula(m) {
+  const dias = m.aula_dias ? m.aula_dias.split(',').map((d) => DIAS_AULA[Number(d)]) : [];
+  const diasTexto = dias.length > 1 ? `${dias.slice(0, -1).join(', ')} e ${dias.at(-1)}` : dias[0] ?? '';
+  const horas = m.aula_inicio ? `${m.aula_inicio}${m.aula_fim ? `–${m.aula_fim}` : ''}` : '';
+  return [diasTexto, horas].filter(Boolean).join(' · ');
+}
+
+const formatarNota = (n) => (n == null ? '–' : n.toLocaleString('pt-BR', { maximumFractionDigits: 2 }));
+
+// Selo com a média da matéria (só aparece se houver alguma nota lançada).
+function seloMedia(md) {
+  if (!md || md.media == null) return '';
+  const classe = md.situacao === 'abaixo' ? 'ruim' : md.situacao === 'em_andamento' && md.precisa > 10 ? 'ruim' : md.media >= md.minima ? 'bom' : 'atencao';
+  const dica = md.precisa != null ? `Precisa de ${formatarNota(md.precisa)} nas avaliações que faltam para chegar a ${formatarNota(md.minima)}` : `Média mínima: ${formatarNota(md.minima)}`;
+  return `<span class="selo-media ${classe}" title="${esc(dica)}">Média ${formatarNota(md.media)}</span>`;
+}
+
 function opcoesStatus(atual) {
   return Object.entries(STATUS_CURSO)
     .map(([v, r]) => `<option value="${v}" ${v === atual ? 'selected' : ''}>${r}</option>`)
@@ -673,9 +722,11 @@ function blocoSemestre(s) {
   const materias = s.materias.map((m) => `
     <li class="materia status-${m.status}" data-materia="${m.id}">
       <div class="materia-info">
-        <span class="materia-nome">${esc(m.nome)}</span>
+        <button class="materia-nome materia-link" data-abrir-materia="${m.id}" title="Avaliações, média e detalhes">${esc(m.nome)}</button>
         ${m.professor ? `<span class="materia-prof">${esc(m.professor)}</span>` : ''}
+        ${textoAula(m) ? `<span class="materia-aula">🕒 ${esc(textoAula(m))}</span>` : ''}
         <span class="materia-contagem">${m.qtd_pendentes} pendente(s) · ${m.qtd_atividades} no total</span>
+        ${seloMedia(m.medias)}
       </div>
       <select class="pequeno" data-status-materia="${m.id}" title="Status da matéria">${opcoesStatus(m.status)}</select>
       <button class="btn btn-pequeno" data-editar-materia="${m.id}">Editar</button>
@@ -879,6 +930,7 @@ async function enviarMensagemChat(form) {
 // ---------- Modais ----------
 
 function abrirModal(html) {
+  modalCaixa.className = 'modal-caixa'; // tira variações (modal-largo, modal-busca) da janela anterior
   modalCaixa.innerHTML = html;
   modal.classList.remove('oculto');
   aplicarPosicaoModal();
@@ -889,7 +941,7 @@ function abrirModal(html) {
 
 function fecharModal() {
   modal.classList.add('oculto');
-  modalCaixa.classList.remove('modal-largo');
+  modalCaixa.className = 'modal-caixa';
   modalCaixa.innerHTML = '';
 }
 
@@ -922,9 +974,9 @@ const VINCULOS = { materia: '🎓 Matéria', rice: '💼 RICE', nota: '📝 Nota
 const ORIGEM_DO_VINCULO = { materia: 'atividade', rice: 'rice', nota: 'avulsa', nenhum: 'avulsa' };
 
 // Atalhos usados pelo resto do app (calendário, notas, projetos).
-function abrirFormularioAtividade({ data, atividade, materiaId, titulo, notaId } = {}) {
+function abrirFormularioAtividade({ data, atividade, materiaId, titulo, notaId, tipo } = {}) {
   return abrirFormularioTarefa({
-    data, titulo, notaId, materiaId,
+    data, titulo, notaId, materiaId, tipo,
     item: atividade, origem: atividade ? 'atividade' : undefined,
     vinculo: atividade || materiaId ? 'materia' : undefined,
   });
@@ -943,11 +995,11 @@ function agruparOpcoes(lista, chaveGrupo, opcao) {
   return [...grupos.entries()].map(([rotulo, itens]) => `<optgroup label="${esc(rotulo)}">${itens.map(opcao).join('')}</optgroup>`).join('');
 }
 
-async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, riceId, notaId, titulo } = {}) {
+async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, riceId, notaId, titulo, tipo } = {}) {
   const [materias, rices, notas] = await Promise.all([
     chamar('listarMateriasParaSelecao'), chamar('listarRicesParaSelecao'), chamar('listarNotasParaSelecao'),
   ]);
-  const t = item ?? { titulo: titulo ?? '', descricao: '', data: data ?? hojeISO(), hora: '', tipo: 'tarefa' };
+  const t = item ?? { titulo: titulo ?? '', descricao: '', data: data ?? hojeISO(), hora: '', tipo: tipo ?? 'tarefa' };
   const v = vinculo
     ?? (origem === 'avulsa' ? (t.nota_id ? 'nota' : 'nenhum') : null)
     ?? (notaId ? 'nota' : null)
@@ -959,6 +1011,9 @@ async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, r
 
   const segmentos = Object.entries(VINCULOS).map(([chave, rotulo]) => `
     <label class="vinculo-opcao"><input type="radio" name="vinculo" value="${chave}" ${chave === v ? 'checked' : ''}><span>${rotulo}</span></label>`).join('');
+  const prioridades = [['', 'Sem prioridade'], ...Object.entries(PRIORIDADES)].map(([valor, r]) => `
+    <label class="prio-opcao prio-${valor || 0}"><input type="radio" name="prioridade" value="${valor}" ${String(t.prioridade ?? '') === valor ? 'checked' : ''}><span>${r}</span></label>`).join('');
+  const avaliacao = (t.tipo ?? 'tarefa') !== 'tarefa';
   const tipos = Object.entries(TIPOS).map(([valor, r]) => `
     <label class="tipo-opcao tipo-${valor}"><input type="radio" name="tipo" value="${valor}" ${valor === (t.tipo ?? 'tarefa') ? 'checked' : ''}><span>${r}</span></label>`).join('');
   const semItens = (texto, rota, botao) => `<p class="vinculo-vazio">${texto} <a href="${rota}" data-fechar>${botao}</a></p>`;
@@ -966,6 +1021,10 @@ async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, r
   const painel = {
     materia: materias.length ? `
       <div class="tipos">${tipos}</div>
+      <div class="linha campos-avaliacao" ${avaliacao ? '' : 'hidden'}>
+        <label>Nota obtida (opcional) <input type="text" inputmode="decimal" name="notaObtida" maxlength="6" value="${esc(t.nota_obtida ?? '')}" placeholder="Ex.: 7,5"></label>
+        <label>Peso na média (opcional) <input type="text" inputmode="decimal" name="peso" maxlength="6" value="${esc(t.peso ?? '')}" placeholder="1"></label>
+      </div>
       <label>Matéria
         <select name="materiaId" required>
           <option value="">Selecione…</option>
@@ -1008,6 +1067,12 @@ async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, r
         <label>Data <input type="date" name="data" required value="${esc(t.data)}"></label>
         <label>Hora (opcional) <input type="time" name="hora" value="${esc(t.hora ?? '')}"></label>
       </div>
+      <div class="linha">
+        <div class="prio-campo"><span class="vinculo-rotulo">Prioridade</span><div class="prio-segmentos" role="radiogroup">${prioridades}</div></div>
+        <label>Repetir
+          <select name="repetir"><option value="">Não repete</option>${Object.entries(REPETICOES).map(([v, r]) => `<option value="${v}" ${v === t.repetir ? 'selected' : ''}>${r}</option>`).join('')}</select>
+        </label>
+      </div>
       <label>Descrição <textarea name="descricao" rows="3" maxlength="5000" placeholder="Detalhes, links, capítulos…">${esc(t.descricao ?? '')}</textarea></label>
       ${t.id && origem ? '<p class="dica-form dica-mover" hidden>Ao salvar, a tarefa muda de vínculo (o histórico de conclusão é mantido).</p>' : ''}
       ${rodapeModal(t.id ? 'Salvar' : 'Criar tarefa')}
@@ -1029,6 +1094,18 @@ function mostrarPainelVinculo(form) {
   if (aviso) aviso.hidden = ORIGEM_DO_VINCULO[v] === form.dataset.origem;
 }
 
+// Linha extra dos detalhes: prioridade, repetição e (provas/trabalhos) nota e peso.
+const numeroBR = (n) => (n == null ? '' : String(n).replace('.', ','));
+function extrasDetalhe(t) {
+  const partes = [];
+  if (t.prioridade) partes.push(`<span class="detalhe-prio prio-${t.prioridade}">🚩 Prioridade ${PRIORIDADES[t.prioridade]}</span>`);
+  if (t.repetir) partes.push(`<span>🔁 ${esc(REPETICOES[t.repetir])}</span>`);
+  if (t.tipo && t.tipo !== 'tarefa' && (t.nota_obtida != null || t.peso != null)) {
+    partes.push(`<span>📊 ${t.nota_obtida != null ? `Nota ${numeroBR(t.nota_obtida)}` : 'Sem nota ainda'}${t.peso != null ? ` · peso ${numeroBR(t.peso)}` : ''}</span>`);
+  }
+  return partes.length ? `<p class="detalhe-extras">${partes.join('')}</p>` : '';
+}
+
 async function abrirDetalheTarefaAvulsa(id) {
   const t = await chamar('obterTarefaAvulsa', id);
   const prazo = textoPrazo(t);
@@ -1043,6 +1120,7 @@ async function abrirDetalheTarefaAvulsa(id) {
           : '<span>Sem vínculo</span>'}
       </p>
       <p class="detalhe-data">📅 <span>${formatarDataLonga(t.data)}${t.hora ? ` às ${esc(t.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
+      ${extrasDetalhe(t)}
       ${t.descricao ? `<div class="detalhe-descricao">${esc(t.descricao)}</div>` : ''}
       <div class="modal-acoes">
         <button class="btn btn-perigo" data-avulsa-excluir="${t.id}">Excluir</button>
@@ -1077,9 +1155,12 @@ async function abrirDetalhe(id) {
         <span>${esc(a.faculdade_nome)} · Semestre ${a.semestre_numero} · <b>${esc(a.materia_nome)}</b>${a.materia_professor ? ` — Prof. ${esc(a.materia_professor)}` : ''}</span>
       </p>
       <p class="detalhe-data">📅 <span>${formatarDataLonga(a.data)}${a.hora ? ` às ${esc(a.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
+      ${extrasDetalhe(a)}
       ${a.descricao ? `<div class="detalhe-descricao">${esc(a.descricao)}</div>` : ''}
       <div class="modal-acoes">
         <button class="btn btn-perigo" data-detalhe-excluir="${a.id}">Excluir</button>
+        <button class="btn btn-leve" data-abrir-materia="${a.materia_id}" title="Avaliações e média da matéria">📊 Matéria</button>
+        ${a.status === 'pendente' && a.data >= hojeISO() ? `<button class="btn btn-leve" data-plano-estudos="${a.id}" title="O Claude sugere tarefas de estudo até a data">✨ Plano de estudos</button>` : ''}
         <span class="espaco"></span>
         <button class="btn" data-detalhe-editar="${a.id}">Editar</button>
         <button class="btn btn-primario" data-detalhe-status="${a.id}" data-novo-status="${novoStatus}">
@@ -1117,6 +1198,7 @@ async function abrirFormularioLembrete({ data, lembrete } = {}) {
         </label>
         <label>Data <input type="date" name="data" required value="${esc(l.data)}"></label>
       </div>
+      <label>Hora (opcional: com hora, o aviso chega antes) <input type="time" name="hora" value="${esc(l.hora ?? '')}"></label>
       <label>Matéria (opcional)
         <select name="materiaId">${opcoesMateriasDaFaculdade(materias, l.faculdade_id, l.materia_id)}</select>
       </label>
@@ -1137,7 +1219,7 @@ async function abrirDetalheLembrete(id) {
         ${pontoFaculdade(l.faculdade_cor)}
         <span>${esc(l.faculdade_nome)}${l.materia_nome ? ` · <b>${esc(l.materia_nome)}</b>` : ' · lembrete geral'}</span>
       </p>
-      <p class="detalhe-data">📅 <span>${formatarDataLonga(l.data)}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
+      <p class="detalhe-data">📅 <span>${formatarDataLonga(l.data)}${l.hora ? ` às ${esc(l.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
       ${l.descricao ? `<div class="detalhe-descricao">${esc(l.descricao)}</div>` : ''}
       <div class="modal-acoes">
         <button class="btn btn-perigo" data-lembrete-excluir="${l.id}">Excluir</button>
@@ -1160,15 +1242,73 @@ function abrirFormularioFaculdade(f) {
     </form>`);
 }
 
-function abrirFormularioMateria(m) {
+function abrirFormularioMateria(m, { voltar = false } = {}) {
   abrirModal(`
     <h2>Editar matéria</h2>
-    <form data-form="materia" data-id="${m.id}">
+    <form data-form="materia" data-id="${m.id}" ${voltar ? 'data-voltar-materia="1"' : ''}>
       <label>Nome <input type="text" name="nome" required maxlength="120" value="${esc(m.nome)}"></label>
       <label>Professor <input type="text" name="professor" maxlength="120" value="${esc(m.professor ?? '')}"></label>
       <label>Status <select name="status">${opcoesStatus(m.status)}</select></label>
+      <fieldset class="dias-aula">
+        <legend>Dias de aula (opcional)</legend>
+        ${DIAS_AULA.map((d, i) => `<label><input type="checkbox" name="aulaDias" value="${i}" ${(m.aula_dias ?? '').split(',').includes(String(i)) ? 'checked' : ''}><span>${d}</span></label>`).join('')}
+      </fieldset>
+      <div class="linha">
+        <label>Início da aula (opcional) <input type="time" name="aulaInicio" value="${esc(m.aula_inicio ?? '')}"></label>
+        <label>Fim da aula (opcional) <input type="time" name="aulaFim" value="${esc(m.aula_fim ?? '')}"></label>
+      </div>
+      <label>Média para passar (opcional) <input type="text" inputmode="decimal" name="mediaMinima" maxlength="6" value="${esc(numeroBR(m.media_minima))}" placeholder="6"></label>
       ${rodapeModal()}
     </form>`);
+}
+
+const SITUACAO = {
+  sem_avaliacoes: 'Nenhuma prova ou trabalho cadastrado ainda.',
+  aprovado: 'Todas as notas lançadas: média acima da mínima. 🎉',
+  abaixo: 'Todas as notas lançadas: média abaixo da mínima.',
+  garantido: 'Já garantiu a média mínima, mesmo sem as notas que faltam. 🎉',
+  em_andamento: '',
+};
+
+async function abrirDetalheMateria(id) {
+  const m = await chamar('obterMateriaDetalhe', id);
+  const md = m.medias;
+  const resumo = md.situacao === 'em_andamento'
+    ? `Precisa de <b>${formatarNota(md.precisa)}</b> de média nas ${md.total - md.comNota} avaliação(ões) que faltam para chegar a ${formatarNota(md.minima)}.${md.precisa > 10 ? ' (acima de 10: talvez a escala seja outra, ou será preciso recuperação)' : ''}`
+    : SITUACAO[md.situacao];
+  const linhas = m.avaliacoes.map((a) => `
+    <tr data-avaliacao="${a.id}" class="${a.status === 'concluida' ? 'feita' : ''}">
+      <td><span class="badge tipo-${a.tipo}">${TIPOS[a.tipo]}</span></td>
+      <td><button class="link-detalhe" data-atividade="${a.id}" data-detalhe-materia>${esc(a.titulo)}</button><small>${dataCurta(a.data)}</small></td>
+      <td><input class="nota-campo-num" inputmode="decimal" data-nota-de="${a.id}" value="${esc(numeroBR(a.nota_obtida))}" placeholder="–" maxlength="6" title="Nota obtida"></td>
+      <td><input class="nota-campo-num" inputmode="decimal" data-peso-de="${a.id}" value="${esc(numeroBR(a.peso))}" placeholder="1" maxlength="6" title="Peso na média"></td>
+    </tr>`).join('');
+  const tarefas = m.atividades.filter((a) => a.tipo === 'tarefa');
+  abrirModal(`
+    <div class="materia-detalhe" data-materia-detalhe="${m.id}">
+      <h2>${pontoFaculdade(m.faculdade_cor)}${esc(m.nome)}</h2>
+      <p class="detalhe-materia"><span>${esc(m.faculdade_nome)} · Semestre ${m.semestre_numero}${m.professor ? ` · Prof. ${esc(m.professor)}` : ''}${textoAula(m) ? ` · 🕒 ${esc(textoAula(m))}` : ''}</span></p>
+      <div class="media-resumo">
+        <div><small>Média atual</small><b>${formatarNota(md.media)}</b></div>
+        <div><small>Média para passar</small><b>${formatarNota(md.minima)}</b></div>
+        <div><small>Notas lançadas</small><b>${md.comNota}/${md.total}</b></div>
+      </div>
+      ${resumo ? `<p class="media-dica">${resumo}</p>` : ''}
+      ${m.avaliacoes.length ? `
+        <table class="avaliacoes">
+          <thead><tr><th></th><th>Avaliação</th><th>Nota</th><th>Peso</th></tr></thead>
+          <tbody>${linhas}</tbody>
+        </table>
+        <p class="dica-form">Digite a nota e o peso e clique fora do campo para salvar. Sem peso, vale 1.</p>` : ''}
+      ${tarefas.length ? `<p class="dica-form">${tarefas.filter((t) => t.status === 'pendente').length} tarefa(s) pendente(s) de ${tarefas.length} nesta matéria.</p>` : ''}
+      <div class="modal-acoes">
+        <button type="button" class="btn" data-editar-materia-detalhe="${m.id}">Editar matéria</button>
+        <span class="espaco"></span>
+        <button type="button" class="btn" data-fechar>Fechar</button>
+        <button type="button" class="btn btn-primario" data-nova-avaliacao="${m.id}">+ Prova ou trabalho</button>
+      </div>
+    </div>`);
+  modalCaixa.classList.add('modal-largo');
 }
 
 function abrirFormularioProjeto(p) {
@@ -1213,6 +1353,7 @@ async function abrirDetalheTarefaRice(id) {
         <span>${esc(t.projeto_nome)} · RICE <b>${esc(rotuloRice({ tipo: t.rice_tipo, nome: t.rice_nome }))}</b>${t.rice_status ? ` (${STATUS_RICE[t.rice_status]})` : ''}</span>
       </p>
       <p class="detalhe-data">📅 <span>${formatarDataLonga(t.data)}${t.hora ? ` às ${esc(t.hora)}` : ''}</span> · <span class="prazo ${prazo.classe}">${prazo.texto}</span></p>
+      ${extrasDetalhe(t)}
       ${t.descricao ? `<div class="detalhe-descricao">${esc(t.descricao)}</div>` : ''}
       <div class="modal-acoes">
         <button class="btn btn-perigo" data-tarefa-rice-excluir="${t.id}">Excluir</button>
@@ -1225,11 +1366,8 @@ async function abrirDetalheTarefaRice(id) {
     </div>`);
 }
 
-async function excluirTarefaRice(id) {
-  if (!confirm('Excluir esta tarefa do projeto?')) return false;
-  await chamar('excluirTarefaRice', id);
-  mostrarToast('Tarefa excluída.', 'ok');
-  return true;
+function excluirTarefaRice(id) {
+  return excluirComDesfazer('excluirTarefaRice', id, 'Tarefa excluída.');
 }
 
 function abrirFormularioAgente(agente) {
@@ -1267,6 +1405,9 @@ conteudo.addEventListener('click', async (e) => {
     setTimeout(() => dia?.classList.remove('destaque'), 1200);
     return;
   }
+
+  const abrirMateria = alvo.closest('[data-abrir-materia]');
+  if (abrirMateria) return abrirDetalheMateria(Number(abrirMateria.dataset.abrirMateria));
 
   const chipRicePrazo = alvo.closest('[data-rice-prazo]');
   if (chipRicePrazo && !alvo.closest('.check')) return abrirFormularioRice(await chamar('obterRice', Number(chipRicePrazo.dataset.ricePrazo)));
@@ -1366,9 +1507,7 @@ conteudo.addEventListener('click', async (e) => {
   const excluirFaculdade = alvo.closest('[data-excluir-faculdade]');
   if (excluirFaculdade) {
     if (!confirm('Excluir esta faculdade? Todos os semestres, matérias, atividades e lembretes dela serão apagados.')) return;
-    await chamar('excluirFaculdade', Number(excluirFaculdade.dataset.excluirFaculdade));
-    mostrarToast('Faculdade excluída.', 'ok');
-    return renderFaculdades();
+    return excluirComDesfazer('excluirFaculdade', Number(excluirFaculdade.dataset.excluirFaculdade), 'Faculdade excluída.');
   }
 
   const novoSemestre = alvo.closest('[data-novo-semestre]');
@@ -1379,9 +1518,7 @@ conteudo.addEventListener('click', async (e) => {
   const excluirSemestre = alvo.closest('[data-excluir-semestre]');
   if (excluirSemestre) {
     if (!confirm('Excluir este semestre? As matérias e atividades dele serão apagadas.')) return;
-    await chamar('excluirSemestre', Number(excluirSemestre.dataset.excluirSemestre));
-    mostrarToast('Semestre excluído.', 'ok');
-    return renderFaculdades();
+    return excluirComDesfazer('excluirSemestre', Number(excluirSemestre.dataset.excluirSemestre), 'Semestre excluído.');
   }
 
   const editarMateria = alvo.closest('[data-editar-materia]');
@@ -1393,9 +1530,7 @@ conteudo.addEventListener('click', async (e) => {
   const excluirMateria = alvo.closest('[data-excluir-materia]');
   if (excluirMateria) {
     if (!confirm('Excluir esta matéria? As atividades dela serão apagadas.')) return;
-    await chamar('excluirMateria', Number(excluirMateria.dataset.excluirMateria));
-    mostrarToast('Matéria excluída.', 'ok');
-    return renderFaculdades();
+    return excluirComDesfazer('excluirMateria', Number(excluirMateria.dataset.excluirMateria), 'Matéria excluída.');
   }
 
   const editarProjeto = alvo.closest('[data-editar-projeto]');
@@ -1403,25 +1538,18 @@ conteudo.addEventListener('click', async (e) => {
   const excluirProjeto = alvo.closest('[data-excluir-projeto]');
   if (excluirProjeto) {
     if (!confirm('Excluir este projeto? Todos os RICEs e tarefas dele serão apagados.')) return;
-    await chamar('excluirProjeto', Number(excluirProjeto.dataset.excluirProjeto));
-    mostrarToast('Projeto excluído.', 'ok');
-    return renderProjetos();
+    return excluirComDesfazer('excluirProjeto', Number(excluirProjeto.dataset.excluirProjeto), 'Projeto excluído.');
   }
   const editarRice = alvo.closest('[data-editar-rice]');
   if (editarRice) return abrirFormularioRice(await chamar('obterRice', Number(editarRice.dataset.editarRice)));
   const excluirRice = alvo.closest('[data-excluir-rice]');
   if (excluirRice) {
-    if (!confirm('Excluir este RICE? As tarefas dele serão apagadas.')) return;
-    await chamar('excluirRice', Number(excluirRice.dataset.excluirRice));
-    mostrarToast('RICE excluído.', 'ok');
-    return renderProjetos();
+    return excluirComDesfazer('excluirRice', Number(excluirRice.dataset.excluirRice), 'RICE excluído.');
   }
   const editarTarefaRice = alvo.closest('[data-editar-tarefa-rice]');
   if (editarTarefaRice) return abrirFormularioTarefaRice({ tarefa: await chamar('obterTarefaRice', Number(editarTarefaRice.dataset.editarTarefaRice)) });
   const excluirTarefa = alvo.closest('[data-excluir-tarefa-rice]');
-  if (excluirTarefa) {
-    if (await excluirTarefaRice(Number(excluirTarefa.dataset.excluirTarefaRice))) return renderProjetos();
-  }
+  if (excluirTarefa) return excluirTarefaRice(Number(excluirTarefa.dataset.excluirTarefaRice));
 });
 
 conteudo.addEventListener('change', async (e) => {
@@ -1631,8 +1759,31 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !modal.classList.contains('oculto')) fecharModal();
 });
 
-modalCaixa.addEventListener('change', (e) => {
+modalCaixa.addEventListener('change', async (e) => {
+  const campoNota = e.target.closest?.('[data-nota-de], [data-peso-de]');
+  if (campoNota) {
+    const linha = campoNota.closest('tr');
+    const id = Number(linha.dataset.avaliacao);
+    const materiaId = Number(modalCaixa.querySelector('[data-materia-detalhe]')?.dataset.materiaDetalhe);
+    try {
+      await chamar('definirNotaAtividade', { id, notaObtida: linha.querySelector('[data-nota-de]').value, peso: linha.querySelector('[data-peso-de]').value });
+    } catch { return; }
+    // Redesenha a média mantendo o foco no campo para onde a pessoa foi (Tab).
+    await new Promise((r) => setTimeout(r, 0));
+    const foco = document.activeElement?.matches?.('[data-nota-de], [data-peso-de]')
+      ? (document.activeElement.dataset.notaDe ? `[data-nota-de="${document.activeElement.dataset.notaDe}"]` : `[data-peso-de="${document.activeElement.dataset.pesoDe}"]`)
+      : null;
+    await abrirDetalheMateria(materiaId);
+    if (foco) modalCaixa.querySelector(foco)?.focus();
+    if (rotaAtual().nome === 'faculdades' || rotaAtual().nome === 'painel') renderizar();
+    return;
+  }
   if (e.target.name === 'vinculo') return mostrarPainelVinculo(e.target.form);
+  if (e.target.name === 'tipo' && e.target.form?.dataset.form === 'tarefa') {
+    const campos = e.target.form.querySelector('.campos-avaliacao');
+    if (campos) campos.hidden = e.target.value === 'tarefa';
+    return;
+  }
   if (e.target.name === 'faculdadeId' && e.target.form?.dataset.form === 'lembrete') {
     e.target.form.elements.materiaId.innerHTML = opcoesMateriasDaFaculdade(estado.materiasCache ?? [], e.target.value, null);
   }
@@ -1650,13 +1801,29 @@ modalCaixa.addEventListener('click', async (e) => {
     return abrirFormularioAtividade({ data });
   }
 
+  const abrirMateria = alvo.closest('[data-abrir-materia]');
+  if (abrirMateria) return abrirDetalheMateria(Number(abrirMateria.dataset.abrirMateria));
+  const editarMateriaDetalhe = alvo.closest('[data-editar-materia-detalhe]');
+  if (editarMateriaDetalhe) {
+    const m = (await chamar('listarMateriasParaSelecao')).find((x) => x.id === Number(editarMateriaDetalhe.dataset.editarMateriaDetalhe));
+    return m && abrirFormularioMateria(m, { voltar: true });
+  }
+  const novaAvaliacao = alvo.closest('[data-nova-avaliacao]');
+  if (novaAvaliacao) return abrirFormularioAtividade({ materiaId: Number(novaAvaliacao.dataset.novaAvaliacao), tipo: 'prova' });
+  const avaliacao = alvo.closest('[data-detalhe-materia][data-atividade]');
+  if (avaliacao) return abrirDetalhe(Number(avaliacao.dataset.atividade));
+  const plano = alvo.closest('[data-plano-estudos]');
+  if (plano) return abrirPlanoEstudos(Number(plano.dataset.planoEstudos));
+  if (alvo.closest('[data-plano-criar]')) return criarTarefasDoPlano();
+  const resultadoBusca = alvo.closest('[data-busca-item]');
+  if (resultadoBusca) return abrirResultadoBusca(resultadoBusca);
+
   const editarTarefaRice = alvo.closest('[data-tarefa-rice-editar]');
   if (editarTarefaRice) return abrirFormularioTarefaRice({ tarefa: await chamar('obterTarefaRice', Number(editarTarefaRice.dataset.tarefaRiceEditar)) });
   const excluirTarefa = alvo.closest('[data-tarefa-rice-excluir]');
   if (excluirTarefa) {
-    if (!await excluirTarefaRice(Number(excluirTarefa.dataset.tarefaRiceExcluir))) return;
     fecharModal();
-    return renderizar();
+    return excluirTarefaRice(Number(excluirTarefa.dataset.tarefaRiceExcluir));
   }
   const statusTarefaRice = alvo.closest('[data-tarefa-rice-status]');
   if (statusTarefaRice) {
@@ -1672,11 +1839,8 @@ modalCaixa.addEventListener('click', async (e) => {
   }
   const excluirAvulsa = alvo.closest('[data-avulsa-excluir]');
   if (excluirAvulsa) {
-    if (!confirm('Excluir esta tarefa?')) return;
-    await chamar('excluirTarefaAvulsa', Number(excluirAvulsa.dataset.avulsaExcluir));
-    mostrarToast('Tarefa excluída.', 'ok');
     fecharModal();
-    return renderizar();
+    return excluirComDesfazer('excluirTarefaAvulsa', Number(excluirAvulsa.dataset.avulsaExcluir), 'Tarefa excluída.');
   }
   const statusAvulsa = alvo.closest('[data-avulsa-status]');
   if (statusAvulsa) {
@@ -1699,11 +1863,8 @@ modalCaixa.addEventListener('click', async (e) => {
   if (editar) return abrirFormularioAtividade({ atividade: await chamar('obterAtividade', Number(editar.dataset.detalheEditar)) });
   const excluir = alvo.closest('[data-detalhe-excluir]');
   if (excluir) {
-    if (!confirm('Excluir esta atividade?')) return;
-    await chamar('excluirAtividade', Number(excluir.dataset.detalheExcluir));
     fecharModal();
-    mostrarToast('Atividade excluída.', 'ok');
-    return renderizar();
+    return excluirComDesfazer('excluirAtividade', Number(excluir.dataset.detalheExcluir), 'Atividade excluída.');
   }
   const status = alvo.closest('[data-detalhe-status]');
   if (status) {
@@ -1716,11 +1877,8 @@ modalCaixa.addEventListener('click', async (e) => {
   if (editarLemb) return abrirFormularioLembrete({ lembrete: await chamar('obterLembrete', Number(editarLemb.dataset.lembreteEditar)) });
   const excluirLemb = alvo.closest('[data-lembrete-excluir]');
   if (excluirLemb) {
-    if (!confirm('Excluir este lembrete?')) return;
-    await chamar('excluirLembrete', Number(excluirLemb.dataset.lembreteExcluir));
     fecharModal();
-    mostrarToast('Lembrete excluído.', 'ok');
-    return renderizar();
+    return excluirComDesfazer('excluirLembrete', Number(excluirLemb.dataset.lembreteExcluir), 'Lembrete excluído.');
   }
   const statusLemb = alvo.closest('[data-lembrete-status]');
   if (statusLemb) {
@@ -1775,6 +1933,7 @@ modalCaixa.addEventListener('submit', async (e) => {
       const payload = {
         titulo: dados.titulo, descricao: dados.descricao, data: dados.data, hora: dados.hora,
         tipo: dados.tipo, materiaId: dados.materiaId, riceId: dados.riceId,
+        prioridade: dados.prioridade || null, repetir: dados.repetir || null, peso: dados.peso, notaObtida: dados.notaObtida,
         notaId: vinculo === 'nota' ? dados.notaSel : vinculo === 'nenhum' ? null : (dados.notaOrigem || null),
       };
       if ((vinculo === 'materia' && !dados.materiaId) || (vinculo === 'rice' && !dados.riceId) || (vinculo === 'nota' && !dados.notaSel)) {
@@ -1808,7 +1967,12 @@ modalCaixa.addEventListener('submit', async (e) => {
       break;
     }
     case 'materia':
-      await chamar('atualizarMateria', { id, ...dados });
+      await chamar('atualizarMateria', { id, ...dados, aulaDias: new FormData(form).getAll('aulaDias').join(',') });
+      if (form.dataset.voltarMateria) {
+        fecharModal();
+        await renderizar();
+        return abrirDetalheMateria(id);
+      }
       break;
     case 'agente': {
       if (id) {

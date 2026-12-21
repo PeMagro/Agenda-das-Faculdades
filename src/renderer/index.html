@@ -15,6 +15,7 @@
     <nav class="menu">
       <a href="#/calendario" data-rota="calendario">Calendário</a>
       <a href="#/tarefas" data-rota="tarefas">Tarefas</a>
+      <a href="#/painel" data-rota="painel">Painel do semestre</a>
       <a href="#/faculdades" data-rota="faculdades">Faculdades e matérias</a>
       <a href="#/projetos" data-rota="projetos">Projetos</a>
       <a href="#/notas" data-rota="notas">Notas</a>
@@ -23,6 +24,7 @@
     <div class="lateral-rodape">
       <button class="btn btn-primario btn-bloco" id="btn-nova-atividade">+ Nova tarefa</button>
       <button class="btn btn-bloco" id="btn-novo-lembrete">+ Novo lembrete</button>
+      <button class="btn btn-leve btn-bloco btn-busca" id="btn-busca" title="Buscar em tudo (Ctrl+K)">🔍 Buscar <kbd>Ctrl K</kbd></button>
       <button class="nuvem-botao" id="btn-nuvem" title="Sincronizar com o app do celular"><i class="nuvem-ponto"></i><span id="nuvem-texto">📱 Conectar ao celular</span></button>
       <div class="legenda">
         <span class="legenda-item"><i class="ponto tipo-tarefa"></i>Tarefa</span>
@@ -32,10 +34,13 @@
         <span class="legenda-item"><i class="ponto tipo-projeto"></i>Projeto</span>
         <span class="legenda-item"><i class="ponto tipo-avulsa"></i>Avulsa / nota</span>
       </div>
+      <div class="rodape-linha">
       <div class="tema-seletor" role="group" aria-label="Tema">
         <button data-tema="light" title="Tema claro">Claro</button>
         <button data-tema="dark" title="Tema escuro (Noite)">Noite</button>
         <button data-tema="system" title="Seguir o Windows">Sistema</button>
+      </div>
+      <button class="btn btn-leve btn-icone btn-ajustes" id="btn-ajustes" title="Ajustes: avisos, backup, atalhos">⚙️</button>
       </div>
     </div>
   </aside>
@@ -52,5 +57,7 @@
   <script src="app.js"></script>
   <script src="notas.js"></script>
   <script src="nuvem-ui.js"></script>
+  <script src="painel.js"></script>
+  <script src="ferramentas.js"></script>
 </body>
 </html>
