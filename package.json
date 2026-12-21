@@ -8,7 +8,7 @@
     "start": "electron .",
     "instalador": "electron-builder --win nsis",
     "build:celular": "node scripts/build-mobile.js",
-    "deploy:celular": "node scripts/build-mobile.js && wrangler deploy"
+    "deploy:celular": "node scripts/build-mobile.js && npx wrangler deploy"
   },
   "author": "Pedro",
   "license": "MIT",
