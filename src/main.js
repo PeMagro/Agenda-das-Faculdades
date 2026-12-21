@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, shell, protocol, net, session, safeStorage, Tray, Notification, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu, shell, protocol, net, session, safeStorage, Tray, Notification, dialog, nativeImage, clipboard, ClipboardItem } = require('electron');
 const path = require('node:path');
 const fs = require('node:fs');
 const { spawn } = require('node:child_process');
@@ -30,7 +30,8 @@ const PASTA_CLAUDE = path.join(app.getPath('userData'), 'claude-cwd');
 const PASTA_ANEXOS = path.join(app.getPath('userData'), 'anexos');
 const PASTA_IMAGENS_NOTAS = path.join(app.getPath('userData'), 'anexos-notas');
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'anexo', privileges: { standard: true, secure: true } }]);
+// corsEnabled: a tela consegue ler os pixels da imagem (para "Copiar imagem").
+protocol.registerSchemesAsPrivileged([{ scheme: 'anexo', privileges: { standard: true, secure: true, corsEnabled: true } }]);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -377,15 +378,30 @@ async function salvarImagens(agenteId, imagens) {
 }
 
 // anexo://img/<agente>/<arquivo> (chat) e anexo://nota/<nota>/<arquivo> (imagens das notas).
-function servirAnexo(requisicao) {
+async function servirAnexo(requisicao) {
   const { hostname, pathname } = new URL(requisicao.url);
   const [dono, nome] = decodeURIComponent(pathname).replace(/^\//, '').split('/');
   const pasta = { img: PASTA_ANEXOS, nota: PASTA_IMAGENS_NOTAS }[hostname];
   if (!pasta || !/^\d+$/.test(dono ?? '') || !RE_ANEXO.test(nome ?? '')) {
     return new Response('Não encontrado', { status: 404 });
   }
-  return net.fetch(pathToFileURL(path.join(pasta, dono, nome)).toString());
+  const resposta = await net.fetch(pathToFileURL(path.join(pasta, dono, nome)).toString());
+  const cabecalhos = new Headers(resposta.headers);
+  cabecalhos.set('Access-Control-Allow-Origin', '*');
+  return new Response(resposta.body, { status: resposta.status, headers: cabecalhos });
 }
+
+// "Copiar imagem": a tela manda o PNG (base64) e ele vai para a área de transferência do Windows.
+ipcMain.handle('imagem:copiar', responder(async (dados) => {
+  const bytes = Buffer.from(String(dados ?? ''), 'base64');
+  if (!bytes.length || bytes.length > 80 * 1024 * 1024) throw new Error('Imagem inválida.');
+  if (bytes.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') throw new Error('Formato inválido.');
+  const imagem = nativeImage.createFromBuffer(bytes);
+  if (imagem.isEmpty()) throw new Error('Imagem inválida.');
+  // Electron 45.8+: a área de transferência usa a API assíncrona (ClipboardItem), como no navegador.
+  await clipboard.write([new ClipboardItem({ 'image/png': new Blob([bytes], { type: 'image/png' }) })]);
+  return true;
+}));
 
 // ---------- Imagens das notas ----------
 

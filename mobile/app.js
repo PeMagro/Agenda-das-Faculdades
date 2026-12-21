@@ -9,7 +9,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const MESES = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const DIAS = ['domingo', 'segunda', 'terça', 'quarta', 'quinta', 'sexta', 'sábado'];
 const TIPOS = { tarefa: 'Tarefa', trabalho: 'Trabalho', prova: 'Prova' };
-const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', completed: 'Completed' };
+const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', functional_test: 'Functional Test', completed: 'Completed' };
 const TIPOS_RICE = { rpt: 'RPT', int: 'INT', cnv: 'CNV', ext: 'EXT' };
 const PRIORIDADES = { 1: 'P1', 2: 'P2', 3: 'P3' };
 const REPETICOES = { diaria: 'Todo dia', dias_uteis: 'Dias úteis (seg a sex)', semanal: 'Toda semana', quinzenal: 'A cada 2 semanas', mensal: 'Todo mês' };

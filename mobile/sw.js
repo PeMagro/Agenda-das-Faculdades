@@ -1,7 +1,7 @@
 // Service worker: guarda os arquivos do app para abrir rápido e funcionar sem internet.
 // Os dados (Supabase) nunca passam pelo cache. A versão é trocada a cada build.
 const VERSAO = '__VERSAO__';
-const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'dados.js', 'notas.js', 'projetos.js', 'extras.js', 'config.js',
+const ARQUIVOS = ['./', 'index.html', 'style.css', 'app.js', 'dados.js', 'notas.js', 'projetos.js', 'extras.js', 'visualizador.js', 'config.js',
   'vendor/supabase.js', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/apple-touch-icon.png'];
 
 self.addEventListener('install', (e) => {

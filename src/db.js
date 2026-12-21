@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS rice (
   projeto_id  INTEGER NOT NULL REFERENCES projeto(id) ON DELETE CASCADE,
   nome        TEXT NOT NULL,
   tipo        TEXT CHECK (tipo IN ('rpt', 'int', 'cnv', 'ext')),
-  status      TEXT CHECK (status IN ('on_hold', 'in_progress', 'blocked', 'review', 'completed')),
+  status      TEXT CHECK (status IN ('on_hold', 'in_progress', 'blocked', 'review', 'functional_test', 'completed')),
   descricao   TEXT,
   due_date    TEXT,
   criado_em   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -161,7 +161,7 @@ const STATUS_ATIVIDADE = new Set(['pendente', 'concluida']);
 const MODELOS = new Set(['opus', 'sonnet', 'haiku']);
 const PAPEIS = new Set(['user', 'assistant']);
 const STATUS_PROJETO = new Set(['atual', 'passado']);
-const STATUS_RICE = new Set(['on_hold', 'in_progress', 'blocked', 'review', 'completed']);
+const STATUS_RICE = new Set(['on_hold', 'in_progress', 'blocked', 'review', 'functional_test', 'completed']);
 const TIPOS_RICE = new Set(['rpt', 'int', 'cnv', 'ext']);
 const RE_DATA = /^\d{4}-\d{2}-\d{2}$/;
 const RE_HORA = /^\d{2}:\d{2}$/;
@@ -290,6 +290,7 @@ class Banco {
     this._migrar();
     this._semear();
     this._migrarSync();
+    this._migrarStatusRice();
   }
 
   fechar() {
@@ -384,6 +385,32 @@ class Banco {
     this.db.exec('CREATE TABLE IF NOT EXISTS aviso_enviado (chave TEXT PRIMARY KEY, em TEXT NOT NULL)');
   }
 
+  // v1.3: status "functional_test" no RICE. CHECK não muda com ALTER: reconstrói a tabela rice
+  // mantendo todas as colunas (inclusive uid/modificado_em), índices e gatilhos de sincronização.
+  _migrarStatusRice() {
+    const { sql } = this.db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'rice'").get() ?? {};
+    if (!sql || sql.includes("'functional_test'")) return;
+    const novoSql = sql
+      .replace(/^CREATE TABLE\s+("?)rice\1/i, 'CREATE TABLE rice_nova')
+      .replace(/'review',\s*'completed'/, "'review', 'functional_test', 'completed'");
+    if (!novoSql.startsWith('CREATE TABLE rice_nova') || !novoSql.includes("'functional_test'")) throw new Error('Migração do status do RICE: tabela inesperada.');
+    const anexos = this.db.prepare("SELECT sql FROM sqlite_master WHERE tbl_name = 'rice' AND type IN ('index', 'trigger') AND sql IS NOT NULL").all().map((r) => r.sql);
+    const colunas = this.db.prepare('PRAGMA table_info(rice)').all().map((c) => `"${c.name}"`).join(', ');
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    try {
+      this._transacao(() => {
+        this.db.exec(novoSql);
+        this.db.exec(`INSERT INTO rice_nova (${colunas}) SELECT ${colunas} FROM rice`);
+        this.db.exec('DROP TABLE rice');
+        this.db.exec('ALTER TABLE rice_nova RENAME TO rice');
+        for (const s of anexos) this.db.exec(s);
+        if (this.db.prepare('PRAGMA foreign_key_check').all().length) throw new Error('Migração do status do RICE falhou na checagem de chaves.');
+      });
+    } finally {
+      this.db.exec('PRAGMA foreign_keys = ON');
+    }
+  }
+
   // v1.1 tinha projeto (trabalhando/futuro/finalizado) e rice (em_progresso/concluido/block, comentario).
   // A v1.2 troca os status, adiciona tipo e due date. CHECK não muda com ALTER, então reconstrói as tabelas.
   _migrarProjetosV2() {
@@ -405,7 +432,7 @@ class Banco {
             projeto_id INTEGER NOT NULL REFERENCES projeto_v2(id) ON DELETE CASCADE,
             nome TEXT NOT NULL,
             tipo TEXT CHECK (tipo IN ('rpt', 'int', 'cnv', 'ext')),
-            status TEXT CHECK (status IN ('on_hold', 'in_progress', 'blocked', 'review', 'completed')),
+            status TEXT CHECK (status IN ('on_hold', 'in_progress', 'blocked', 'review', 'functional_test', 'completed')),
             descricao TEXT, due_date TEXT,
             criado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')));
           INSERT INTO rice_v2 (id, projeto_id, nome, tipo, status, descricao, due_date, criado_em)

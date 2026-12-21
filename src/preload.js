@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('api', {
   claudePlanoEstudos: (args) => invocar('claude:planoEstudos', args),
   claudeResumirNota: (args) => invocar('claude:resumirNota', args),
   salvarImagemNota: (args) => invocar('notas:salvarImagem', args),
+  copiarImagem: (dadosPng) => invocar('imagem:copiar', dadosPng),
   preferencias: {
     obter: () => ipcRenderer.invoke('prefs:obter'),
     salvar: (novas) => invocar('prefs:salvar', novas),

@@ -362,6 +362,8 @@ function htmlImagemEditor(notaId, b) {
       <img src="${urlImagemNota(notaId, b.arquivo)}" alt="Imagem da nota" loading="lazy" decoding="async" draggable="false">
       <div class="nota-imagem-acoes">
         ${Object.keys(TAMANHOS_IMAGEM).map((t) => `<button type="button" data-img-tamanho="${t}" title="${t === 'total' ? 'Largura total' : `Tamanho ${t}`}">${t === 'total' ? '↔' : t}</button>`).join('')}
+        <button type="button" data-img-ampliar title="Ampliar (ou dê dois cliques na imagem)">⤢</button>
+        <button type="button" data-img-copiar title="Copiar imagem (Ctrl+C com a imagem selecionada)">Copiar</button>
         <button type="button" data-img-remover title="Remover imagem">✕</button>
       </div>
     </figure>`;
@@ -729,6 +731,8 @@ conteudo.addEventListener('click', async (e) => {
   const tamanho = alvo.closest('[data-img-tamanho]');
   if (tamanho) return definirLarguraImagem(tamanho.closest('.nota-imagem'), TAMANHOS_IMAGEM[tamanho.dataset.imgTamanho]);
   if (alvo.closest('[data-img-remover]')) return removerImagemNota(alvo.closest('.nota-imagem'));
+  if (alvo.closest('[data-img-ampliar]')) return ampliarImagemEditor(alvo.closest('.nota-imagem').querySelector('img'));
+  if (alvo.closest('[data-img-copiar]')) return Visualizador.copiar(alvo.closest('.nota-imagem').querySelector('img').getAttribute('src'));
   // Clique no espaço vazio abaixo do texto: continua escrevendo no fim.
   if (alvo.id === 'nota-blocos') return focarBloco(alvo.lastElementChild?.matches('.nota-bloco-texto') ? alvo.lastElementChild : null);
   const formato = alvo.closest('[data-formato]');
@@ -813,6 +817,15 @@ conteudo.addEventListener('keydown', (e) => {
     e.preventDefault();
     focarBloco(document.querySelector('.nota-bloco-texto'), 0);
     return;
+  }
+  // Imagem selecionada (com foco): Ctrl+C copia, Enter/espaço amplia.
+  if (e.target.matches?.('.nota-imagem') && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+    e.preventDefault();
+    return Visualizador.copiar(e.target.querySelector('img').getAttribute('src'));
+  }
+  if (e.target.matches?.('.nota-imagem') && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    return ampliarImagemEditor(e.target.querySelector('img'));
   }
   // Imagem selecionada (com foco): Delete/Backspace remove.
   if (e.target.matches?.('.nota-imagem') && (e.key === 'Delete' || e.key === 'Backspace')) {
@@ -965,9 +978,14 @@ document.addEventListener('pointerup', () => {
   if (largura && Math.round(largura) !== Number(figura.dataset.largura)) definirLarguraImagem(figura, largura);
 });
 
+// Abre o visualizador com todas as imagens da nota em edição, a partir da escolhida.
+function ampliarImagemEditor(img) {
+  const todas = [...document.querySelectorAll('#nota-blocos .nota-imagem img')];
+  Visualizador.abrir(todas.map((i) => i.getAttribute('src')), Math.max(0, todas.indexOf(img)));
+}
 conteudo.addEventListener('dblclick', (e) => {
   const img = e.target.closest?.('.nota-imagem img');
-  if (img) abrirModal(`<img class="imagem-ampliada" src="${esc(img.getAttribute('src'))}" alt="Imagem da nota"><div class="modal-acoes"><span class="espaco"></span><button type="button" class="btn" data-fechar>Fechar</button></div>`);
+  if (img) ampliarImagemEditor(img);
 });
 
 // Arquivo de imagem sumiu do disco: mostra um aviso no lugar em vez de um ícone quebrado.

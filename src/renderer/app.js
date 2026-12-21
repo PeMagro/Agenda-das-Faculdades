@@ -5,7 +5,7 @@ const TIPOS = {
 };
 const STATUS_CURSO = { pendente: 'Pendente', cursando: 'Cursando', concluido: 'Concluído' };
 const STATUS_PROJETO = { atual: 'Atual', passado: 'Passado' };
-const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', completed: 'Completed' };
+const STATUS_RICE = { on_hold: 'On hold', in_progress: 'In progress', blocked: 'Blocked', review: 'Review', functional_test: 'Functional Test', completed: 'Completed' };
 const TIPOS_RICE = { rpt: 'RPT', int: 'INT', cnv: 'CNV', ext: 'EXT' };
 // Prioridade como no Todoist: P1 é a mais alta; sem prioridade = NULL.
 const PRIORIDADES = { 1: 'P1', 2: 'P2', 3: 'P3' };
@@ -1473,7 +1473,11 @@ conteudo.addEventListener('click', async (e) => {
     return desenharPrevias();
   }
   const ampliar = alvo.closest('[data-ampliar]');
-  if (ampliar) return abrirModal(`<img class="imagem-ampliada" src="${esc(ampliar.getAttribute('src'))}" alt="Imagem anexada"><div class="modal-acoes"><span class="espaco"></span><button type="button" class="btn" data-fechar>Fechar</button></div>`);
+  if (ampliar) {
+    // Todas as imagens da mesma nota (ou da mesma mensagem do chat), para passar com as setas.
+    const grupo = [...(ampliar.closest('.nota-leitura, .msg-imagens, .nota-folha') ?? document).querySelectorAll('[data-ampliar]')];
+    return Visualizador.abrir(grupo.map((i) => i.getAttribute('src')), Math.max(0, grupo.indexOf(ampliar)));
+  }
 
   const abrirChat = alvo.closest('[data-abrir-chat]');
   if (abrirChat) { location.hash = `#/chats/${abrirChat.dataset.abrirChat}`; return; }
