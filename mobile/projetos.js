@@ -8,12 +8,29 @@ const Projetos = (() => {
     return { total: ts.length, feitas };
   }
 
+  // Aviso só quando faltam 3, 2 ou 1 dia(s) para a entrega (e o RICE não está Completed).
+  function avisoPrazoRice(r) {
+    if (!r.due_date || r.status === 'completed') return null;
+    const dias = Math.round((deIso(r.due_date) - deIso(hojeIso())) / 864e5);
+    if (dias < 1 || dias > 3) return null;
+    return { dias, texto: dias === 1 ? 'Falta 1 dia para o prazo' : `Faltam ${dias} dias para o prazo` };
+  }
+
+  function faixaAvisos() {
+    const avisos = Dados.lista('rice').map((r) => ({ r, a: avisoPrazoRice(r), p: Dados.obter('projeto', r.projeto_id) }))
+      .filter((x) => x.a).sort((x, y) => x.a.dias - y.a.dias);
+    if (!avisos.length) return '';
+    return `<div class="avisos-rice">${avisos.map(({ r, a, p }) => `<button class="aviso-rice" data-rice="${r.uid}">
+      <span class="aviso-rice-dias">${a.dias}</span><span><b>${esc(r.nome)}</b>${p ? ` · ${esc(p.nome)}` : ''}<small>${a.texto}</small></span></button>`).join('')}</div>`;
+  }
+
   function render() {
     const projetos = Dados.lista('projeto')
       .filter((p) => filtro === 'todos' || (filtro === 'passado' ? p.status === 'passado' : p.status !== 'passado'))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     conteudo.innerHTML = `
       <div class="topo-linha"><h1 class="titulo">Projetos</h1>${chipSync()}</div>
+      ${faixaAvisos()}
       <div class="seg" style="margin-top:8px">${[['atual', 'Atuais'], ['passado', 'Passados'], ['todos', 'Todos']].map(([k, r]) => `<button data-filtro-proj="${k}" class="${filtro === k ? 'on' : ''}">${r}</button>`).join('')}</div>
       ${projetos.length ? projetos.map(cartao).join('') : '<div class="vazio"><b>💼</b>Nenhum projeto aqui.<br>Projetos são criados no computador.</div>'}`;
   }
@@ -29,11 +46,11 @@ const Projetos = (() => {
 
   function linhaRice(r) {
     const { total, feitas } = progresso(r.uid);
-    const atrasado = r.due_date && r.status !== 'completed' && r.due_date < hojeIso();
+    const aviso = avisoPrazoRice(r);
     return `<button class="rice" data-rice="${r.uid}">
       <div class="rice-topo">${r.tipo ? `<span class="rice-tipo">${esc(TIPOS_RICE[r.tipo])}</span>` : ''}<span style="overflow:hidden;text-overflow:ellipsis">${esc(r.nome)}</span>
         <span class="pill s-${r.status ?? 'nenhum'}">${esc(STATUS_RICE[r.status] ?? 'Sem status')}</span></div>
-      <div class="rice-info"><span style="${atrasado ? 'color:var(--perigo);font-weight:600' : ''}">${r.due_date ? `Entrega ${esc(dataCurta(r.due_date))}` : 'Sem entrega'}</span><span>${total ? `${feitas}/${total} tarefas` : ''}</span></div>
+      <div class="rice-info"><span>${r.due_date ? `Entrega ${esc(dataCurta(r.due_date))}` : 'Sem entrega'}${aviso ? ` <b class="aviso-prazo">⚠️ ${aviso.texto}</b>` : ''}</span><span>${total ? `${feitas}/${total} tarefas` : ''}</span></div>
       ${total ? `<div class="barra"><i style="width:${Math.round((feitas / total) * 100)}%"></i></div>` : ''}
     </button>`;
   }
@@ -52,7 +69,7 @@ const Projetos = (() => {
       ${r.descricao ? `<p class="detalhe-desc">${esc(r.descricao)}</p>` : ''}
       <div class="rotulo" style="margin-top:12px">Status</div>
       <div class="status-grade">${Object.entries(STATUS_RICE).map(([k, rot]) => `<button class="s-${k} ${r.status === k ? 'on' : ''}" data-status-rice="${k}" data-rice-uid="${uid}">${rot}</button>`).join('')}</div>
-      <div class="rotulo">Entrega</div>
+      <div class="rotulo">Entrega</div>${avisoPrazoRice(r) ? `<div class="aviso-prazo" style="display:inline-block;margin-bottom:8px">⚠️ ${avisoPrazoRice(r).texto}</div>` : ''}
       <div class="linha-campos" style="grid-template-columns:1fr"><input type="date" value="${esc(r.due_date ?? '')}" data-due-rice="${uid}"></div>
       <div class="rotulo">Tarefas</div>
       <div class="grupo" style="background:var(--superficie-2);box-shadow:none">${tarefas.map((t) => linhaItem(porUid.get(t.uid), { mostrarData: true })).join('')}

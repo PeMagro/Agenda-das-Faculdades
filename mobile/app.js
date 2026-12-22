@@ -112,11 +112,7 @@ function itensAgenda() {
     const p = r && Dados.obter('projeto', r.projeto_id);
     itens.push({ origem: 'tarefa_rice', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, prioridade: t.prioridade, repetir: t.repetir, concluida: t.status === 'concluida', classe: 'c-projeto', tipo: 'Projeto', onde: r?.nome, cor: p?.cor, reg: t });
   }
-  for (const r of Dados.lista('rice')) {
-    if (!r.due_date) continue;
-    const p = Dados.obter('projeto', r.projeto_id);
-    itens.push({ origem: 'rice', uid: r.uid, titulo: `Entrega: ${r.nome}`, data: r.due_date, concluida: r.status === 'completed', classe: 'c-projeto', tipo: 'RICE', onde: p?.nome, cor: p?.cor, reg: r });
-  }
+  // O due date dos RICEs não entra na agenda: vira um aviso na tela de Projetos (avisoPrazoRice).
   for (const t of Dados.lista('tarefa_avulsa')) {
     const n = Dados.obter('nota', t.nota_id);
     itens.push({ origem: 'tarefa_avulsa', uid: t.uid, titulo: t.titulo, data: t.data, hora: t.hora, prioridade: t.prioridade, repetir: t.repetir, concluida: t.status === 'concluida', classe: 'c-avulsa', tipo: n ? 'Nota' : 'Avulsa', onde: n?.titulo, reg: t });

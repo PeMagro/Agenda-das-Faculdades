@@ -208,26 +208,25 @@ async function renderCalendario() {
   const inicio = iso(new Date(ano, mes, 1 - deslocamento));
   const fim = iso(new Date(ano, mes, 1 - deslocamento + 41));
 
-  const [atividades, lembretes, faculdades, tarefasRice, projetos, ricesPrazo, avulsas] = await Promise.all([
+  // O due date dos RICEs não entra no calendário: ele vira um aviso na tela de Projetos.
+  const [atividades, lembretes, faculdades, tarefasRice, projetos, avulsas] = await Promise.all([
     chamar('listarAtividades', { inicio, fim }),
     chamar('listarLembretes', { inicio, fim }),
     chamar('listarFaculdades'),
     chamar('listarTarefasRice', { inicio, fim }),
     chamar('listarProjetos'),
-    chamar('listarRicesComPrazo', { inicio, fim }),
     chamar('listarTarefasAvulsas', { inicio, fim }),
   ]);
 
   const porDia = new Map();
   const adicionar = (item) => {
-    const oculto = item.origem === 'rice' || item.origem === 'rice-due' ? estado.projetosOcultos.has(item.projeto_id) : estado.faculdadesOcultas.has(item.faculdade_id);
+    const oculto = item.origem === 'rice' ? estado.projetosOcultos.has(item.projeto_id) : estado.faculdadesOcultas.has(item.faculdade_id);
     if (oculto) return;
     if (!porDia.has(item.data)) porDia.set(item.data, []);
     porDia.get(item.data).push(item);
   };
   lembretes.forEach(adicionar);
   atividades.forEach(adicionar);
-  ricesPrazo.forEach((r) => adicionar(comoItemRice(r)));
   tarefasRice.forEach((t) => adicionar({ ...t, origem: 'rice' }));
   avulsas.forEach((t) => adicionar({ ...t, origem: 'avulsa' }));
 
@@ -238,7 +237,7 @@ async function renderCalendario() {
     const chave = iso(d);
     const classes = ['dia', d.getMonth() !== mes ? 'fora' : '', chave === hoje ? 'hoje' : ''].join(' ');
     const itens = (porDia.get(chave) ?? [])
-      .map((it) => (it.origem === 'avulsa' ? chipTarefaAvulsa(it) : it.origem === 'rice-due' ? chipRicePrazo(it) : it.origem === 'rice' ? chipTarefaRice(it) : it.tipo ? chipAtividade(it) : chipLembrete(it)))
+      .map((it) => (it.origem === 'avulsa' ? chipTarefaAvulsa(it) : it.origem === 'rice' ? chipTarefaRice(it) : it.tipo ? chipAtividade(it) : chipLembrete(it)))
       .join('');
     celulas += `
       <div class="${classes}" data-dia="${chave}">
@@ -304,9 +303,12 @@ function chipTarefaRice(t) {
     </button>`;
 }
 
-// RICE com due date vira um item de agenda: concluído quando o status é completed.
-function comoItemRice(r) {
-  return { ...r, origem: 'rice-due', data: r.due_date, rice_status: r.status, status: r.status === 'completed' ? 'concluida' : 'pendente' };
+// Aviso de prazo do RICE: só quando faltam 3, 2 ou 1 dia(s) para o due date (e o RICE não está Completed).
+function avisoPrazoRice(r) {
+  if (!r.due_date || r.status === 'completed') return null;
+  const dias = diasEntre(hojeISO(), r.due_date);
+  if (dias < 1 || dias > 3) return null;
+  return { dias, texto: dias === 1 ? 'Falta 1 dia para o prazo' : `Faltam ${dias} dias para o prazo` };
 }
 
 // Prefixa o tipo, a menos que o nome já comece com ele (ex.: "INT-01 Catracas").
@@ -315,14 +317,6 @@ function rotuloRice(r) {
   return `${TIPOS_RICE[r.tipo]} · ${r.nome}`;
 }
 
-function chipRicePrazo(r) {
-  return `
-    <button class="chip tipo-projeto chip-rice ${r.status === 'concluida' ? 'concluida' : ''}" data-rice-prazo="${r.id}"
-            title="Due date · Projeto ${esc(r.projeto_nome)} · RICE ${esc(rotuloRice(r))}${r.rice_status ? ` (${STATUS_RICE[r.rice_status]})` : ''}">
-      ${pontoFaculdade(r.projeto_cor)}
-      <span class="chip-texto">🎯 ${esc(rotuloRice(r))}</span>
-    </button>`;
-}
 
 // ---------- Tarefas (inspirada no Todoist: Atrasadas, Hoje e Próximos dias) ----------
 
@@ -337,27 +331,25 @@ function fimJanelaTarefas(hoje = new Date()) {
 }
 
 async function renderTarefas() {
-  const [atividades, lembretes, tarefasRice, ricesPrazo, avulsas] = await Promise.all([
+  const [atividades, lembretes, tarefasRice, avulsas] = await Promise.all([
     chamar('listarPendentes'), chamar('listarLembretesPendentes'), chamar('listarTarefasRicePendentes'),
-    chamar('listarRicesPendentesComPrazo'), chamar('listarTarefasAvulsasPendentes'),
+    chamar('listarTarefasAvulsasPendentes'),
   ]);
   const concluidas = estado.mostrarConcluidas
     ? await Promise.all([
       chamar('listarConcluidasRecentes', { limite: 30 }),
       chamar('listarTarefasRiceConcluidasRecentes', { limite: 30 }),
-      chamar('listarRicesConcluidosComPrazo', { limite: 30 }),
       chamar('listarTarefasAvulsasConcluidasRecentes', { limite: 30 }),
-    ]).then(([ativs, tarefas, rices, soltas]) => [
+    ]).then(([ativs, tarefas, soltas]) => [
       ...ativs,
       ...tarefas.map((t) => ({ ...t, origem: 'rice' })),
-      ...rices.map(comoItemRice),
       ...soltas.map((t) => ({ ...t, origem: 'avulsa' })),
     ].sort((a, b) => b.data.localeCompare(a.data)))
     : [];
 
   const hoje = hojeISO();
   const fimJanela = fimJanelaTarefas();
-  const pendentes = [...atividades, ...lembretes, ...tarefasRice.map((t) => ({ ...t, origem: 'rice' })), ...ricesPrazo.map(comoItemRice),
+  const pendentes = [...atividades, ...lembretes, ...tarefasRice.map((t) => ({ ...t, origem: 'rice' })),
     ...avulsas.map((t) => ({ ...t, origem: 'avulsa' }))]
     .sort(compararItens);
   const atrasadas = pendentes.filter((i) => i.data < hoje);
@@ -564,8 +556,15 @@ function opcoesDe(rotulos, atual, { vazio } = {}) {
 
 async function renderProjetos() {
   const projetos = await chamar('listarEstruturaProjetos');
+  const avisos = projetos.flatMap((p) => p.rices.map((r) => ({ p, r, aviso: avisoPrazoRice(r) })))
+    .filter((x) => x.aviso).sort((a, b) => a.aviso.dias - b.aviso.dias);
   conteudo.innerHTML = `
     <header class="topo"><h1>Projetos</h1></header>
+    ${avisos.length ? `<section class="avisos-rice" aria-label="Prazos chegando">${avisos.map(({ p, r, aviso }) => `
+      <button class="aviso-rice" data-ir-rice="${r.id}" title="Abrir o RICE">
+        <span class="aviso-rice-dias">${aviso.dias}</span>
+        <span><b>${esc(rotuloRice(r))}</b> · ${esc(p.nome)}<small>${aviso.texto} (${dataDeISO(r.due_date).toLocaleDateString('pt-BR')})</small></span>
+      </button>`).join('')}</section>` : ''}
     ${projetos.length ? projetos.map(cardProjeto).join('') : '<div class="vazio">Nenhum projeto ainda. Crie o primeiro abaixo.</div>'}
     <section class="card">
       <h2>Novo projeto</h2>
@@ -605,7 +604,7 @@ function cardProjeto(p) {
 function blocoRice(r) {
   const pendentes = r.tarefas.filter((t) => t.status === 'pendente').length;
   const aberto = estado.ricesAbertos.has(r.id) ? estado.ricesAbertos.get(r.id) : false;
-  const prazoRice = r.due_date ? textoPrazo(comoItemRice(r)) : null;
+  const aviso = avisoPrazoRice(r);
   const tarefas = r.tarefas.map((t) => {
     const prazo = textoPrazo(t);
     const concluida = t.status === 'concluida';
@@ -630,8 +629,9 @@ function blocoRice(r) {
         ${r.tipo ? `<span class="rice-tipo">${TIPOS_RICE[r.tipo]}</span>` : ''}
         <span class="rice-nome">${esc(r.nome)}</span>
         ${r.status ? `<span class="badge-status">${STATUS_RICE[r.status]}</span>` : ''}
+        ${aviso ? `<span class="aviso-prazo" title="Due date ${dataDeISO(r.due_date).toLocaleDateString('pt-BR')}">⚠️ ${aviso.texto}</span>` : ''}
         <span class="semestre-info">
-          ${r.due_date ? `🎯 ${dataDeISO(r.due_date).toLocaleDateString('pt-BR')} <span class="prazo ${prazoRice.classe}">${prazoRice.texto}</span> · ` : ''}${pendentes} pendente(s) · ${r.tarefas.length} tarefa(s)
+          ${r.due_date ? `🎯 ${dataDeISO(r.due_date).toLocaleDateString('pt-BR')} · ` : ''}${pendentes} pendente(s) · ${r.tarefas.length} tarefa(s)
         </span>
       </summary>
       <div class="semestre-corpo">
@@ -1409,8 +1409,12 @@ conteudo.addEventListener('click', async (e) => {
   const abrirMateria = alvo.closest('[data-abrir-materia]');
   if (abrirMateria) return abrirDetalheMateria(Number(abrirMateria.dataset.abrirMateria));
 
-  const chipRicePrazo = alvo.closest('[data-rice-prazo]');
-  if (chipRicePrazo && !alvo.closest('.check')) return abrirFormularioRice(await chamar('obterRice', Number(chipRicePrazo.dataset.ricePrazo)));
+  const irRice = alvo.closest('[data-ir-rice]');
+  if (irRice) {
+    const el = document.querySelector(`details[data-rice="${irRice.dataset.irRice}"]`);
+    if (el) { el.open = true; estado.ricesAbertos.set(Number(irRice.dataset.irRice), true); el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('destacar'); setTimeout(() => el.classList.remove('destacar'), 1500); }
+    return;
+  }
 
   const chipRice = alvo.closest('[data-tarefa-rice]');
   if (chipRice && !alvo.closest('.check')) return abrirDetalheTarefaRice(Number(chipRice.dataset.tarefaRice));
@@ -1618,7 +1622,7 @@ conteudo.addEventListener('submit', async (e) => {
   if (form.dataset.form === 'novo-rice') {
     const novoId = await chamar('criarRice', { projetoId: Number(form.dataset.projetoId), ...dados });
     estado.ricesAbertos.set(novoId, true);
-    mostrarToast(dados.dueDate ? 'RICE adicionado. O due date já está no calendário.' : 'RICE adicionado.', 'ok');
+    mostrarToast('RICE adicionado.', 'ok');
     return renderProjetos();
   }
   if (form.dataset.form === 'nova-tarefa-rice') {
@@ -1928,7 +1932,7 @@ modalCaixa.addEventListener('submit', async (e) => {
     }
     case 'rice':
       await chamar('atualizarRice', { id, ...dados });
-      mostrarToast(dados.dueDate ? 'RICE salvo. O due date está no calendário.' : 'RICE salvo.', 'ok');
+      mostrarToast('RICE salvo.', 'ok');
       break;
     case 'tarefa': {
       const vinculo = dados.vinculo;

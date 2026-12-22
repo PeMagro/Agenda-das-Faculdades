@@ -271,3 +271,19 @@ a.botao { text-decoration: none; }
 .vis-barra button { color: #fff; font-size: 15px; font-weight: 600; padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,.14); }
 .vis-barra button[hidden] { visibility: hidden; display: block; }
 .vis-barra [data-vis="anterior"], .vis-barra [data-vis="proxima"] { font-size: 24px; line-height: 1; padding: 6px 14px; }
+
+/* Aviso de prazo dos RICEs (faltam 3, 2 ou 1 dia) */
+.aviso-prazo { font-size: 12px; font-weight: 600; color: #b45309; background: rgba(245,158,11,.16); border-radius: 999px; padding: 2px 8px; white-space: nowrap; }
+.avisos-rice { display: grid; gap: 8px; margin-top: 10px; }
+.aviso-rice { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; padding: 10px 12px; border-radius: 12px; color: var(--texto); background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.45); font-size: 15px; }
+.aviso-rice small { display: block; color: #b45309; font-weight: 600; font-size: 13px; margin-top: 1px; }
+.aviso-rice-dias { flex: 0 0 auto; width: 32px; height: 32px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; color: #fff; background: #f59e0b; }
+@media (prefers-color-scheme: dark) { .aviso-prazo, .aviso-rice small { color: #fbbf24; } }
+
+/* Coleções: chip selecionado (vai para o início) e grade de ícones */
+.chip .chip-x { margin-left: 7px; font-size: 11px; opacity: .65; }
+.emoji-grade { display: grid; grid-template-columns: repeat(8, 1fr); gap: 6px; margin-bottom: 16px; }
+.emoji-grade label { display: block; }
+.emoji-grade input { position: absolute; opacity: 0; pointer-events: none; }
+.emoji-grade span { display: grid; place-items: center; height: 40px; font-size: 21px; border-radius: 10px; background: var(--superficie-2); border: 1.5px solid transparent; }
+.emoji-grade input:checked + span { border-color: var(--acento); background: color-mix(in srgb, var(--acento) 16%, var(--superficie-2)); }

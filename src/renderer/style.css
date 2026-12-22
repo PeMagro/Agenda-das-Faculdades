@@ -1084,3 +1084,15 @@ body.visualizando { overflow: hidden; }
 .vis-contador:empty { display: none; }
 .vis-sep { width: 1px; height: 20px; background: rgba(255, 255, 255, .2); margin: 0 4px; }
 .visualizador button:focus-visible { outline: 2px solid #7ea2ff; outline-offset: 1px; }
+
+/* Aviso de prazo dos RICEs (faltam 3, 2 ou 1 dia) */
+.aviso-prazo { font-size: 12px; font-weight: 600; color: #b45309; background: color-mix(in srgb, #f59e0b 16%, transparent); border-radius: 999px; padding: 2px 9px; white-space: nowrap; }
+.avisos-rice { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
+.aviso-rice { display: flex; align-items: center; gap: 10px; text-align: left; padding: 8px 14px 8px 8px; border-radius: 10px; cursor: pointer; font: inherit; color: var(--texto);
+  background: color-mix(in srgb, #f59e0b 10%, var(--superficie)); border: 1px solid color-mix(in srgb, #f59e0b 45%, transparent); }
+.aviso-rice:hover { background: color-mix(in srgb, #f59e0b 18%, var(--superficie)); }
+.aviso-rice small { display: block; color: #b45309; font-weight: 600; margin-top: 1px; }
+.aviso-rice-dias { flex: 0 0 auto; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; font-weight: 700; color: #fff; background: #f59e0b; }
+details.rice.destacar { outline: 2px solid #f59e0b; outline-offset: 2px; border-radius: 10px; transition: outline-color .3s; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.aviso-prazo, .aviso-rice small) { color: #fbbf24; } }
+:root[data-theme="dark"] :is(.aviso-prazo, .aviso-rice small) { color: #fbbf24; }

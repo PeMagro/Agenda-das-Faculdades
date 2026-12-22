@@ -2,6 +2,8 @@
 // (texto + imagens), no mesmo formato de texto usado pelo computador.
 const Notas = (() => {
   const RE_IMG = /^!\[img\]\(([0-9a-f-]{36}\.(?:png|jpg|gif|webp))(?: (\d{1,4}))?\)$/;
+  // Mesmos ícones do app do computador.
+  const EMOJIS_COLECAO = ['📁', '🏠', '🎓', '💼', '💡', '🛒', '📚', '✈️', '💪', '🍳', '💰', '🎯', '🧠', '🎮', '🎵', '❤️'];
   const st = { colecao: 'todas', busca: '', aberta: null, editando: false, timer: null, sujo: false };
 
   // ---------- Markdown simples (mesmas regras do computador) ----------
@@ -70,6 +72,9 @@ const Notas = (() => {
     if (st.aberta) return renderNota();
     const colecoes = Dados.lista('colecao').sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
     if (st.colecao !== 'todas' && !Dados.obter('colecao', st.colecao)) st.colecao = 'todas';
+    // A coleção selecionada vai para o início do menu (antes de "Todas"); tocar nela de novo desmarca.
+    const selecionada = colecoes.find((c) => c.uid === st.colecao);
+    const chipColecao = (c) => `<button class="chip ${c === selecionada ? 'ativo' : ''}" data-colecao="${c.uid}"${c === selecionada ? ' aria-pressed="true" title="Tocar de novo para ver todas"' : ''}>${esc(c.emoji || '📁')} ${esc(c.nome)}${c === selecionada ? '<span class="chip-x" aria-hidden="true">✕</span>' : ''}</button>`;
     const termo = st.busca.trim().toLowerCase();
     const notas = Dados.lista('nota')
       .filter((n) => st.colecao === 'todas' || n.colecao_id === st.colecao)
@@ -79,8 +84,9 @@ const Notas = (() => {
       <div class="topo-linha"><h1 class="titulo">Notas</h1><button class="acao" data-nova-colecao>+ Coleção</button></div>
       <input class="busca" type="search" placeholder="🔍 Buscar nas notas" value="${esc(st.busca)}" data-busca-notas style="margin-top:8px">
       <div class="chips">
-        <button class="chip ${st.colecao === 'todas' ? 'ativo' : ''}" data-colecao="todas">Todas</button>
-        ${colecoes.map((c) => `<button class="chip ${st.colecao === c.uid ? 'ativo' : ''}" data-colecao="${c.uid}">${esc(`${c.emoji ?? ''} ${c.nome}`.trim())}</button>`).join('')}
+        ${selecionada ? chipColecao(selecionada) : ''}
+        <button class="chip ${selecionada ? '' : 'ativo'}" data-colecao="todas">Todas</button>
+        ${colecoes.filter((c) => c !== selecionada).map(chipColecao).join('')}
       </div>
       ${notas.length ? notas.map(cartao).join('') : `<div class="vazio"><b>🗒️</b>${colecoes.length ? 'Nenhuma nota aqui.' : 'Crie uma coleção para começar.'}</div>`}`;
   }
@@ -287,7 +293,9 @@ const Notas = (() => {
     abrirSheet(`
       <form id="formColecao">
         <div class="sheet-topo"><button type="button" data-fechar>Cancelar</button><b>Nova coleção</b><button type="submit" style="font-weight:700">Criar</button></div>
-        <div class="linha-campos" style="grid-template-columns:70px 1fr"><input name="emoji" placeholder="📁" maxlength="4" style="text-align:center;font-size:22px"><input name="nome" placeholder="Nome (ex.: Faculdade)" maxlength="60" required></div>
+        <div class="linha-campos" style="grid-template-columns:1fr"><input name="nome" placeholder="Nome (ex.: Faculdade)" maxlength="60" required></div>
+        <div class="rotulo">Ícone</div>
+        <div class="emoji-grade" role="radiogroup" aria-label="Ícone da coleção">${EMOJIS_COLECAO.map((em, i) => `<label><input type="radio" name="emoji" value="${em}" ${i === 0 ? 'checked' : ''}><span>${em}</span></label>`).join('')}</div>
         <button class="botao" type="submit">Criar coleção</button>
       </form>`);
     setTimeout(() => $('#formColecao').nome.focus(), 300);
@@ -299,7 +307,12 @@ const Notas = (() => {
     if (!t) return;
     const d = t.dataset;
     if (d.abrirNotaUid) return abrir(d.abrirNotaUid);
-    if (d.colecao) { st.colecao = d.colecao; return render(); }
+    if (d.colecao) {
+      st.colecao = d.colecao === st.colecao ? 'todas' : d.colecao;
+      render();
+      conteudo.querySelector('.chips')?.scrollTo({ left: 0 });
+      return;
+    }
     if ('novaColecao' in d) return novaColecao();
     if ('voltarNotas' in d) { salvarAgora(); st.aberta = null; st.editando = false; render(); return window.scrollTo(0, 0); }
     if ('editarNota' in d) { salvarAgora(); st.editando = !st.editando; return renderNota(); }
@@ -383,7 +396,7 @@ const Notas = (() => {
     e.preventDefault();
     const nome = e.target.nome.value.trim();
     if (!nome) return;
-    const uid = Dados.salvar('colecao', null, { nome, emoji: e.target.emoji.value.trim() || null });
+    const uid = Dados.salvar('colecao', null, { nome, emoji: e.target.emoji.value || '📁' });
     st.colecao = uid;
     fecharSheet();
     render();
