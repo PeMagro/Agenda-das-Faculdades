@@ -209,13 +209,14 @@ async function renderCalendario() {
   const fim = iso(new Date(ano, mes, 1 - deslocamento + 41));
 
   // O due date dos RICEs não entra no calendário: ele vira um aviso na tela de Projetos.
-  const [atividades, lembretes, faculdades, tarefasRice, projetos, avulsas] = await Promise.all([
+  const [atividades, lembretes, faculdades, tarefasRice, projetos, avulsas, aniversarios] = await Promise.all([
     chamar('listarAtividades', { inicio, fim }),
     chamar('listarLembretes', { inicio, fim }),
     chamar('listarFaculdades'),
     chamar('listarTarefasRice', { inicio, fim }),
     chamar('listarProjetos'),
     chamar('listarTarefasAvulsas', { inicio, fim }),
+    chamar('listarAniversarios'),
   ]);
 
   const porDia = new Map();
@@ -236,7 +237,7 @@ async function renderCalendario() {
     const d = new Date(ano, mes, 1 - deslocamento + i);
     const chave = iso(d);
     const classes = ['dia', d.getMonth() !== mes ? 'fora' : '', chave === hoje ? 'hoje' : ''].join(' ');
-    const itens = (porDia.get(chave) ?? [])
+    const itens = aniversariosDoDia(aniversarios, d).map((a) => chipAniversario(a, d.getFullYear())).join('') + (porDia.get(chave) ?? [])
       .map((it) => (it.origem === 'avulsa' ? chipTarefaAvulsa(it) : it.origem === 'rice' ? chipTarefaRice(it) : it.tipo ? chipAtividade(it) : chipLembrete(it)))
       .join('');
     celulas += `
@@ -274,6 +275,68 @@ async function renderCalendario() {
       <div class="semana-cabecalho">${DIAS_SEMANA.map((d) => `<span>${d}</span>`).join('')}</div>
       <div class="grade">${celulas}</div>
     </div>`;
+}
+
+// ---------- Aniversários (repetem todo ano; 29/02 aparece em 28/02 nos anos não bissextos) ----------
+const ehBissexto = (a) => (a % 4 === 0 && a % 100 !== 0) || a % 400 === 0;
+function aniversariosDoDia(lista, d) {
+  const dia = d.getDate();
+  const mes = d.getMonth() + 1;
+  const fev28 = mes === 2 && dia === 28 && !ehBissexto(d.getFullYear());
+  return lista.filter((a) => a.mes === mes && (a.dia === dia || (fev28 && a.dia === 29)));
+}
+const idadeEm = (a, ano) => (a.ano ? ano - a.ano : null);
+function chipAniversario(a, ano) {
+  const idade = idadeEm(a, ano);
+  return `
+    <button class="chip tipo-aniversario" data-aniversario="${a.id}" title="Aniversário de ${esc(a.nome)}${idade ? ` (${idade} anos)` : ''}">
+      <span class="chip-texto">🎂 ${esc(a.nome)}${idade ? ` <b>${idade}</b>` : ''}</span>
+    </button>`;
+}
+function abrirFormularioAniversario({ aniversario, data } = {}) {
+  const base = data ? dataDeISO(data) : new Date();
+  const a = aniversario ?? { nome: '', dia: base.getDate(), mes: base.getMonth() + 1, ano: null, observacao: '' };
+  abrirModal(`
+    <h2>${a.id ? 'Editar aniversário' : '🎂 Novo aniversário'}</h2>
+    <form data-form="aniversario" data-id="${a.id ?? ''}">
+      <label>Nome <input type="text" name="nome" required maxlength="120" value="${esc(a.nome)}" placeholder="Ex.: Mãe, João da faculdade"></label>
+      <div class="linha linha-3">
+        <label>Dia <input type="number" name="dia" required min="1" max="31" value="${esc(a.dia)}"></label>
+        <label>Mês
+          <select name="mes">${MESES.map((m, i) => `<option value="${i + 1}" ${i + 1 === a.mes ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        </label>
+        <label>Ano (opcional) <input type="number" name="ano" min="1900" max="${new Date().getFullYear()}" value="${esc(a.ano ?? '')}" placeholder="Para mostrar a idade"></label>
+      </div>
+      <label>Observação (opcional) <textarea name="observacao" rows="2" maxlength="1000" placeholder="Ex.: ideia de presente">${esc(a.observacao ?? '')}</textarea></label>
+      <p class="dica-form">Aparece no calendário todo ano. O iPhone avisa no dia, às 8h.</p>
+      ${rodapeModal(a.id ? 'Salvar' : 'Criar')}
+    </form>`);
+  modalCaixa.querySelector('input[name="nome"]')?.focus();
+}
+async function abrirDetalheAniversario(id) {
+  const a = await chamar('obterAniversario', id);
+  const hoje = new Date();
+  let proximo = new Date(hoje.getFullYear(), a.mes - 1, a.dia);
+  if (a.dia === 29 && a.mes === 2 && !ehBissexto(proximo.getFullYear())) proximo = new Date(proximo.getFullYear(), 1, 28);
+  if (iso(proximo) < hojeISO()) {
+    proximo = new Date(hoje.getFullYear() + 1, a.mes - 1, a.dia);
+    if (a.dia === 29 && a.mes === 2 && !ehBissexto(proximo.getFullYear())) proximo = new Date(proximo.getFullYear(), 1, 28);
+  }
+  const idade = idadeEm(a, proximo.getFullYear());
+  const quando = iso(proximo) === hojeISO() ? 'é hoje! 🎉' : `em ${formatarDataLonga(iso(proximo))}`;
+  abrirModal(`
+    <div class="detalhe tipo-aniversario">
+      <div><span class="badge tipo-aniversario">Aniversário</span></div>
+      <h2>🎂 ${esc(a.nome)}</h2>
+      <p class="detalhe-data">📅 <span>${a.dia} de ${MESES[a.mes - 1]}${a.ano ? ` de ${a.ano}` : ''}</span></p>
+      <p class="detalhe-data">${idade ? `Faz ${idade} anos ` : 'Próximo aniversário '}${quando}</p>
+      ${a.observacao ? `<div class="detalhe-descricao">${esc(a.observacao)}</div>` : ''}
+      <div class="modal-acoes">
+        <button class="btn btn-perigo" data-aniversario-excluir="${a.id}">Excluir</button>
+        <span class="espaco"></span>
+        <button class="btn" data-aniversario-editar="${a.id}">Editar</button>
+      </div>
+    </div>`);
 }
 
 function chipAtividade(a) {
@@ -843,7 +906,11 @@ function bolhaMensagem(m) {
     ? `<div class="msg-imagens">${fontes.map((src) => `<img src="${esc(src)}" alt="Imagem anexada" loading="lazy" decoding="async" data-ampliar>`).join('')}</div>`
     : '';
   const corpo = m.papel === 'assistant' ? renderizarMarkdown(m.conteudo) : esc(m.conteudo);
-  return `<div class="msg ${m.papel}">${imagens}${corpo}<div class="msg-hora">${esc(horaDe(m.criada_em))}</div></div>`;
+  const bolha = `<div class="msg ${m.papel}">${imagens}${corpo}<div class="msg-hora">${esc(horaDe(m.criada_em))}</div></div>`;
+  // Mensagem mandada pelo celular: o Claude Code deste PC responde (ver processarChatsPendentes em main.js).
+  if (m.aguardando) return `${bolha}<div class="msg assistant pensando">Respondendo mensagem do celular</div>`;
+  if (m.erro) return `${bolha}<div class="msg erro">Não foi possível responder a mensagem do celular: ${esc(m.erro)}</div>`;
+  return bolha;
 }
 
 function limparImagensChat() {
@@ -963,8 +1030,35 @@ function abrirEscolhaDia(data) {
       <button class="btn escolha-opcao tipo-lembrete" data-escolha="lembrete" data-data="${data}">
         <b>🔔 Lembrete</b><span>Aviso ligado a uma faculdade, com ou sem matéria</span>
       </button>
+      <button class="btn escolha-opcao tipo-aniversario" data-escolha="aniversario" data-data="${data}">
+        <b>🎂 Aniversário</b><span>Aparece todo ano neste dia</span>
+      </button>
     </div>
     <div class="modal-acoes"><span class="espaco"></span><button type="button" class="btn" data-fechar>Cancelar</button></div>`);
+}
+
+// ---------- Aviso próprio (vai para o iPhone, além dos avisos automáticos) ----------
+// Formato guardado: min:N (N min antes do horário; sem horário, antes das 9h) · dia:N (N dias antes, às 9h) · em:AAAA-MM-DDTHH:MM
+const OPCOES_AVISO = [
+  ['', 'Só os automáticos'], ['min:0', 'Na hora'], ['min:15', '15 min antes'], ['min:60', '1 h antes'],
+  ['dia:1', '1 dia antes (9h)'], ['dia:2', '2 dias antes (9h)'], ['em', 'Escolher data e hora…'],
+];
+function campoAviso(valor) {
+  const v = valor ?? '';
+  const exato = v.startsWith('em:');
+  return `
+    <div class="linha campo-aviso">
+      <label>Avisar no iPhone
+        <select name="aviso" data-campo-aviso>${OPCOES_AVISO.map(([k, r]) => `<option value="${k}" ${(exato ? 'em' : v) === k ? 'selected' : ''}>${r}</option>`).join('')}</select>
+      </label>
+      <label data-aviso-em ${exato ? '' : 'hidden'}>Data e hora do aviso <input type="datetime-local" name="avisoEm" value="${exato ? esc(v.slice(3)) : ''}"></label>
+    </div>`;
+}
+// Junta o select e a data/hora num valor só.
+function valorAviso(dados) {
+  if (dados.aviso !== 'em') return dados.aviso || null;
+  if (!dados.avisoEm) throw new Error('Escolha a data e a hora do aviso.');
+  return `em:${dados.avisoEm.slice(0, 16)}`;
 }
 
 // ---------- Formulário único de tarefa: vínculo com matéria, RICE, nota ou nada ----------
@@ -1073,6 +1167,7 @@ async function abrirFormularioTarefa({ data, item, origem, vinculo, materiaId, r
           <select name="repetir"><option value="">Não repete</option>${Object.entries(REPETICOES).map(([v, r]) => `<option value="${v}" ${v === t.repetir ? 'selected' : ''}>${r}</option>`).join('')}</select>
         </label>
       </div>
+      ${campoAviso(t.aviso)}
       <label>Descrição <textarea name="descricao" rows="3" maxlength="5000" placeholder="Detalhes, links, capítulos…">${esc(t.descricao ?? '')}</textarea></label>
       ${t.id && origem ? '<p class="dica-form dica-mover" hidden>Ao salvar, a tarefa muda de vínculo (o histórico de conclusão é mantido).</p>' : ''}
       ${rodapeModal(t.id ? 'Salvar' : 'Criar tarefa')}
@@ -1199,6 +1294,7 @@ async function abrirFormularioLembrete({ data, lembrete } = {}) {
         <label>Data <input type="date" name="data" required value="${esc(l.data)}"></label>
       </div>
       <label>Hora (opcional: com hora, o aviso chega antes) <input type="time" name="hora" value="${esc(l.hora ?? '')}"></label>
+      ${campoAviso(l.aviso)}
       <label>Matéria (opcional)
         <select name="materiaId">${opcoesMateriasDaFaculdade(materias, l.faculdade_id, l.materia_id)}</select>
       </label>
@@ -1427,6 +1523,8 @@ conteudo.addEventListener('click', async (e) => {
 
   const chipLemb = alvo.closest('[data-lembrete]');
   if (chipLemb && !alvo.closest('.check')) return abrirDetalheLembrete(Number(chipLemb.dataset.lembrete));
+  const chipAniv = alvo.closest('[data-aniversario]');
+  if (chipAniv) return abrirDetalheAniversario(Number(chipAniv.dataset.aniversario));
 
   const nova = alvo.closest('[data-nova]');
   if (nova) return abrirFormularioAtividade({ data: nova.dataset.nova });
@@ -1787,6 +1885,11 @@ modalCaixa.addEventListener('change', async (e) => {
     return;
   }
   if (e.target.name === 'vinculo') return mostrarPainelVinculo(e.target.form);
+  if (e.target.matches?.('[data-campo-aviso]')) {
+    const em = e.target.form.querySelector('[data-aviso-em]');
+    em.hidden = e.target.value !== 'em';
+    if (!em.hidden) em.querySelector('input').focus();
+  }
   if (e.target.name === 'tipo' && e.target.form?.dataset.form === 'tarefa') {
     const campos = e.target.form.querySelector('.campos-avaliacao');
     if (campos) campos.hidden = e.target.value === 'tarefa';
@@ -1805,6 +1908,7 @@ modalCaixa.addEventListener('click', async (e) => {
   if (escolha) {
     const { data } = escolha.dataset;
     if (escolha.dataset.escolha === 'lembrete') return abrirFormularioLembrete({ data });
+    if (escolha.dataset.escolha === 'aniversario') return abrirFormularioAniversario({ data });
     if (escolha.dataset.escolha === 'tarefa-rice') return abrirFormularioTarefaRice({ data });
     return abrirFormularioAtividade({ data });
   }
@@ -1881,6 +1985,13 @@ modalCaixa.addEventListener('click', async (e) => {
     return renderizar();
   }
 
+  const editarAniv = alvo.closest('[data-aniversario-editar]');
+  if (editarAniv) return abrirFormularioAniversario({ aniversario: await chamar('obterAniversario', Number(editarAniv.dataset.aniversarioEditar)) });
+  const excluirAniv = alvo.closest('[data-aniversario-excluir]');
+  if (excluirAniv) {
+    fecharModal();
+    return excluirComDesfazer('excluirAniversario', Number(excluirAniv.dataset.aniversarioExcluir), 'Aniversário excluído.');
+  }
   const editarLemb = alvo.closest('[data-lembrete-editar]');
   if (editarLemb) return abrirFormularioLembrete({ lembrete: await chamar('obterLembrete', Number(editarLemb.dataset.lembreteEditar)) });
   const excluirLemb = alvo.closest('[data-lembrete-excluir]');
@@ -1901,8 +2012,16 @@ modalCaixa.addEventListener('submit', async (e) => {
   e.preventDefault();
   const dados = Object.fromEntries(new FormData(form));
   const id = form.dataset.id ? Number(form.dataset.id) : null;
+  if ('aviso' in dados) {
+    try { dados.aviso = valorAviso(dados); } catch (erro) { return mostrarToast(erro.message, 'aviso'); }
+    delete dados.avisoEm;
+  }
 
   switch (form.dataset.form) {
+    case 'aniversario':
+      await chamar(id ? 'atualizarAniversario' : 'criarAniversario', { id, ...dados });
+      mostrarToast('Aniversário salvo.', 'ok');
+      break;
     case 'atividade': {
       await chamar(id ? 'atualizarAtividade' : 'criarAtividade', { id, ...dados });
       const data = dataDeISO(dados.data);
@@ -1941,7 +2060,7 @@ modalCaixa.addEventListener('submit', async (e) => {
       const payload = {
         titulo: dados.titulo, descricao: dados.descricao, data: dados.data, hora: dados.hora,
         tipo: dados.tipo, materiaId: dados.materiaId, riceId: dados.riceId,
-        prioridade: dados.prioridade || null, repetir: dados.repetir || null, peso: dados.peso, notaObtida: dados.notaObtida,
+        prioridade: dados.prioridade || null, repetir: dados.repetir || null, peso: dados.peso, notaObtida: dados.notaObtida, aviso: dados.aviso,
         notaId: vinculo === 'nota' ? dados.notaSel : vinculo === 'nenhum' ? null : (dados.notaOrigem || null),
       };
       if ((vinculo === 'materia' && !dados.materiaId) || (vinculo === 'rice' && !dados.riceId) || (vinculo === 'nota' && !dados.notaSel)) {
@@ -2000,6 +2119,27 @@ modalCaixa.addEventListener('submit', async (e) => {
 });
 
 // ---------- Inicialização ----------
+
+// Legenda de cores da barra lateral. Para um tipo novo: crie a classe .tipo-<nome> { --tipo: <cor>; } no CSS e uma linha aqui.
+const LEGENDA_CORES = [
+  { classe: 'tipo-tarefa', rotulo: 'Tarefa', dica: 'Tarefas das matérias' },
+  { classe: 'tipo-trabalho', rotulo: 'Trabalho', dica: 'Trabalhos das matérias' },
+  { classe: 'tipo-prova', rotulo: 'Prova', dica: 'Provas das matérias' },
+  { classe: 'tipo-lembrete', rotulo: 'Lembrete', dica: 'Lembretes' },
+  { classe: 'tipo-projeto', rotulo: 'Projeto', dica: 'Tarefas dos RICEs dos projetos' },
+  { classe: 'tipo-avulsa', rotulo: 'Avulsa / nota', dica: 'Tarefas sem vínculo ou criadas a partir de notas' },
+  { classe: 'tipo-aniversario', rotulo: 'Aniversário', dica: 'Aniversários (repetem todo ano)' },
+];
+function desenharLegenda() {
+  const caixa = document.getElementById('legenda');
+  if (!caixa) return;
+  document.getElementById('legenda-previa').innerHTML = LEGENDA_CORES.map((l) => `<i class="${l.classe}"></i>`).join('');
+  document.getElementById('legenda-grade').innerHTML = LEGENDA_CORES
+    .map((l) => `<span class="legenda-chip ${l.classe}" title="${esc(l.dica)}"><i></i><span>${esc(l.rotulo)}</span></span>`).join('');
+  caixa.open = localStorage.getItem('legendaAberta') === '1';
+  caixa.addEventListener('toggle', () => localStorage.setItem('legendaAberta', caixa.open ? '1' : '0'));
+}
+desenharLegenda();
 
 document.getElementById('btn-nova-atividade').addEventListener('click', () => abrirFormularioAtividade());
 document.getElementById('btn-novo-lembrete').addEventListener('click', () => abrirFormularioLembrete());

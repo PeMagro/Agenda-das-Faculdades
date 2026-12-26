@@ -9,38 +9,53 @@
 <body>
   <aside class="lateral">
     <div class="marca">
-      <span class="marca-icone">📚</span>
-      <span class="marca-nome">Agenda das Faculdades</span>
+      <span class="marca-icone" aria-hidden="true">📚</span>
+      <span class="marca-nome">Agenda das<br>Faculdades</span>
     </div>
-    <nav class="menu">
-      <a href="#/calendario" data-rota="calendario">Calendário</a>
-      <a href="#/tarefas" data-rota="tarefas">Tarefas</a>
-      <a href="#/painel" data-rota="painel">Painel do semestre</a>
-      <a href="#/faculdades" data-rota="faculdades">Faculdades e matérias</a>
-      <a href="#/projetos" data-rota="projetos">Projetos</a>
-      <a href="#/notas" data-rota="notas">Notas</a>
-      <a href="#/chats" data-rota="chats">Chats com o Claude</a>
+
+    <button class="busca-lateral" id="btn-busca" title="Buscar em tudo (Ctrl+K)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg><span>Buscar</span><kbd>Ctrl K</kbd></button>
+
+    <div class="acoes-lateral">
+      <button class="btn btn-primario" id="btn-nova-atividade" title="Nova tarefa, trabalho ou prova (N)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Nova tarefa</button>
+      <button class="btn" id="btn-novo-lembrete" title="Novo lembrete (L)"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5 2 6.5 2 6.5H4s2-1.5 2-6.5"/><path d="M10 19.5a2 2 0 0 0 4 0"/></svg>Lembrete</button>
+    </div>
+
+    <nav class="menu" aria-label="Telas">
+      <div class="menu-grupo">
+        <span class="menu-titulo">Agenda</span>
+        <a href="#/calendario" data-rota="calendario"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="16.5" rx="3"/><path d="M3 9.5h18M8 2.5v4M16 2.5v4"/></svg><span>Calendário</span></a>
+        <a href="#/tarefas" data-rota="tarefas"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="m8.2 12.2 2.6 2.6 5-5.6"/></svg><span>Tarefas</span></a>
+      </div>
+      <div class="menu-grupo">
+        <span class="menu-titulo">Faculdade</span>
+        <a href="#/painel" data-rota="painel"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20.5h18"/><rect x="5" y="11" width="3.2" height="6.5" rx="1"/><rect x="10.4" y="6" width="3.2" height="11.5" rx="1"/><rect x="15.8" y="13" width="3.2" height="4.5" rx="1"/></svg><span>Painel do semestre</span></a>
+        <a href="#/faculdades" data-rota="faculdades"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m2.5 9 9.5-4.5L21.5 9 12 13.5z"/><path d="M6.5 11.2v4.6c0 1.5 2.5 2.9 5.5 2.9s5.5-1.4 5.5-2.9v-4.6M21.5 9v5"/></svg><span>Faculdades e matérias</span></a>
+      </div>
+      <div class="menu-grupo">
+        <span class="menu-titulo">Trabalho e ideias</span>
+        <a href="#/projetos" data-rota="projetos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="13" rx="2.5"/><path d="M9 7V5.5A1.5 1.5 0 0 1 10.5 4h3A1.5 1.5 0 0 1 15 5.5V7M3 12.5h18"/></svg><span>Projetos</span></a>
+        <a href="#/notas" data-rota="notas"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/></svg><span>Notas</span></a>
+        <a href="#/chats" data-rota="chats"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 12a8.5 8.5 0 0 1-12.3 7.6L3.5 21l1.4-4.5A8.5 8.5 0 1 1 20.5 12z"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01"/></svg><span>Chats com o Claude</span></a>
+      </div>
     </nav>
+
     <div class="lateral-rodape">
-      <button class="btn btn-primario btn-bloco" id="btn-nova-atividade">+ Nova tarefa</button>
-      <button class="btn btn-bloco" id="btn-novo-lembrete">+ Novo lembrete</button>
-      <button class="btn btn-leve btn-bloco btn-busca" id="btn-busca" title="Buscar em tudo (Ctrl+K)">🔍 Buscar <kbd>Ctrl K</kbd></button>
-      <button class="nuvem-botao" id="btn-nuvem" title="Sincronizar com o app do celular"><i class="nuvem-ponto"></i><span id="nuvem-texto">📱 Conectar ao celular</span></button>
-      <div class="legenda">
-        <span class="legenda-item"><i class="ponto tipo-tarefa"></i>Tarefa</span>
-        <span class="legenda-item"><i class="ponto tipo-trabalho"></i>Trabalho</span>
-        <span class="legenda-item"><i class="ponto tipo-prova"></i>Prova</span>
-        <span class="legenda-item"><i class="ponto tipo-lembrete"></i>Lembrete</span>
-        <span class="legenda-item"><i class="ponto tipo-projeto"></i>Projeto</span>
-        <span class="legenda-item"><i class="ponto tipo-avulsa"></i>Avulsa / nota</span>
-      </div>
+      <details class="legenda-caixa" id="legenda">
+        <summary>
+          <span>Legenda de cores</span>
+          <span class="legenda-previa" id="legenda-previa"></span>
+          <svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>
+        </summary>
+        <div class="legenda-grade" id="legenda-grade"></div>
+      </details>
+      <button class="nuvem-botao" id="btn-nuvem" title="Sincronizar com o app do celular"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M11 18.5h2"/></svg><span id="nuvem-texto">Conectar ao celular</span><i class="nuvem-ponto"></i></button>
       <div class="rodape-linha">
-      <div class="tema-seletor" role="group" aria-label="Tema">
-        <button data-tema="light" title="Tema claro">Claro</button>
-        <button data-tema="dark" title="Tema escuro (Noite)">Noite</button>
-        <button data-tema="system" title="Seguir o Windows">Sistema</button>
-      </div>
-      <button class="btn btn-leve btn-icone btn-ajustes" id="btn-ajustes" title="Ajustes: avisos, backup, atalhos">⚙️</button>
+        <div class="tema-seletor" role="group" aria-label="Tema">
+          <button data-tema="light" title="Tema claro">Claro</button>
+          <button data-tema="dark" title="Tema escuro (Noite)">Noite</button>
+          <button data-tema="system" title="Seguir o Windows">Sistema</button>
+        </div>
+        <button class="btn btn-leve btn-icone btn-ajustes" id="btn-ajustes" title="Ajustes: avisos, backup, atalhos"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
       </div>
     </div>
   </aside>

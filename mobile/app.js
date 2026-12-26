@@ -124,6 +124,106 @@ function itensAgenda() {
     || String(a.titulo).localeCompare(String(b.titulo), 'pt-BR'));
 }
 
+// ---------- Aniversários (repetem todo ano; 29/02 aparece em 28/02 nos anos não bissextos) ----------
+const ehBissexto = (a) => (a % 4 === 0 && a % 100 !== 0) || a % 400 === 0;
+function aniversariosNoDia(s) {
+  const d = deIso(s);
+  const dia = d.getDate();
+  const mes = d.getMonth() + 1;
+  const fev28 = mes === 2 && dia === 28 && !ehBissexto(d.getFullYear());
+  return Dados.lista('aniversario').filter((a) => Number(a.mes) === mes && (Number(a.dia) === dia || (fev28 && Number(a.dia) === 29)))
+    .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+}
+function linhaAniversario(a, ano) {
+  const idade = a.ano ? ano - Number(a.ano) : null;
+  return `
+    <div class="linha c-aniversario" data-aniversario="${a.uid}">
+      <span class="bolo" aria-hidden="true">🎂</span>
+      <div><div class="l-titulo">${esc(a.nome)}</div><div class="l-meta"><span class="tipo">Aniversário</span>${idade ? ` · faz ${idade} anos` : ''}</div></div>
+      <div></div>
+    </div>`;
+}
+function abrirFormAniversario({ uid = null, data = null } = {}) {
+  const reg = uid ? Dados.obter('aniversario', uid) : null;
+  const base = deIso(data ?? hojeIso());
+  const a = reg ?? { nome: '', dia: base.getDate(), mes: base.getMonth() + 1, ano: null, observacao: '' };
+  abrirSheet(`
+    <form id="formAniversario" autocomplete="off">
+      <div class="sheet-topo"><button type="button" data-fechar>Cancelar</button><b>${reg ? 'Editar aniversário' : '🎂 Novo aniversário'}</b><button type="submit" style="font-weight:700">Salvar</button></div>
+      <input class="campo-titulo" name="nome" placeholder="Nome (ex.: Mãe)" value="${esc(a.nome)}" maxlength="120" required>
+      <div class="rotulo">Data</div>
+      <div class="linha-campos linha-aniv">
+        <input name="dia" type="number" inputmode="numeric" min="1" max="31" value="${esc(a.dia)}" aria-label="Dia" required>
+        <select class="seletor" name="mes" aria-label="Mês">${MESES.map((m, i) => `<option value="${i + 1}" ${i + 1 === Number(a.mes) ? 'selected' : ''}>${m}</option>`).join('')}</select>
+        <input name="ano" type="number" inputmode="numeric" min="1900" max="${new Date().getFullYear()}" value="${esc(a.ano ?? '')}" placeholder="Ano" aria-label="Ano de nascimento (opcional)">
+      </div>
+      <p class="nota-rodape" style="margin:-4px 2px 12px">O ano é opcional (serve para mostrar a idade). O iPhone avisa no dia, às 8h.</p>
+      <textarea class="campo-desc" name="observacao" placeholder="Observação (ex.: ideia de presente)" rows="2" maxlength="1000">${esc(a.observacao ?? '')}</textarea>
+      <button class="botao" type="submit">Salvar aniversário</button>
+    </form>`);
+  $('#formAniversario').dataset.uid = uid ?? '';
+  if (!reg) setTimeout(() => $('#formAniversario').nome.focus(), 300);
+}
+function salvarFormAniversario(form) {
+  const nome = form.nome.value.trim();
+  const dia = Number(form.dia.value);
+  const mes = Number(form.mes.value);
+  const anoTxt = form.ano.value.trim();
+  const ano = anoTxt ? Number(anoTxt) : null;
+  const maxDia = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mes - 1];
+  if (!nome) return toast('Escreva o nome.', { erro: true });
+  if (!Number.isInteger(dia) || dia < 1 || dia > maxDia) return toast('Dia inválido para esse mês.', { erro: true });
+  if (ano !== null && (!Number.isInteger(ano) || ano < 1900 || ano > new Date().getFullYear())) return toast('Ano inválido.', { erro: true });
+  if (ano !== null && dia === 29 && mes === 2 && !ehBissexto(ano)) return toast('Esse ano não teve 29 de fevereiro.', { erro: true });
+  const uid = form.dataset.uid || null;
+  Dados.salvar('aniversario', uid, { nome, dia, mes, ano, observacao: form.observacao.value.trim() || null });
+  toast(uid ? 'Salvo.' : 'Aniversário criado.');
+  fecharSheet();
+}
+function abrirDetalheAniversario(uid) {
+  const a = Dados.obter('aniversario', uid);
+  if (!a) return;
+  const h = hojeIso();
+  const noAno = (ano) => (Number(a.dia) === 29 && Number(a.mes) === 2 && !ehBissexto(ano) ? `${ano}-02-28` : `${ano}-${p2(a.mes)}-${p2(a.dia)}`);
+  let proximo = noAno(Number(h.slice(0, 4)));
+  if (proximo < h) proximo = noAno(Number(h.slice(0, 4)) + 1);
+  const idade = a.ano ? Number(proximo.slice(0, 4)) - Number(a.ano) : null;
+  abrirSheet(`
+    <div class="sheet-topo"><button data-fechar>Fechar</button><b></b><button data-editar-aniversario="${uid}">Editar</button></div>
+    <h2 style="margin:0 0 4px;font-size:22px">🎂 ${esc(a.nome)}</h2>
+    <dl class="detalhe-meta">
+      <dt>Data</dt><dd>${Number(a.dia)} de ${MESES[Number(a.mes) - 1]}${a.ano ? ` de ${a.ano}` : ''}</dd>
+      <dt>Próximo</dt><dd>${proximo === h ? 'Hoje! 🎉' : esc(dataLonga(proximo))}${idade ? ` · faz ${idade} anos` : ''}</dd>
+    </dl>
+    ${a.observacao ? `<p class="detalhe-desc">${esc(a.observacao)}</p>` : ''}
+    <button class="botao perigo" data-excluir-aniversario="${uid}">Excluir</button>`);
+}
+
+// ---------- Aviso próprio (vai para o iPhone, além dos avisos automáticos) ----------
+// Formato: min:N (N min antes do horário; sem horário, antes das 9h) · dia:N (N dias antes, às 9h) · em:AAAA-MM-DDTHH:MM
+const OPCOES_AVISO = [
+  ['', 'Só os automáticos'], ['min:0', 'Na hora'], ['min:15', '15 min antes'], ['min:60', '1 h antes'],
+  ['dia:1', '1 dia antes (9h)'], ['dia:2', '2 dias antes (9h)'], ['em', 'Escolher data e hora…'],
+];
+function campoAviso(valor) {
+  const v = valor ?? '';
+  const exato = v.startsWith('em:');
+  return `
+    <div class="rotulo">Avisar no iPhone</div>
+    <select class="seletor" name="aviso" data-campo-aviso>${OPCOES_AVISO.map(([k, r]) => `<option value="${k}" ${(exato ? 'em' : v) === k ? 'selected' : ''}>${r}</option>`).join('')}</select>
+    <input class="seletor" type="datetime-local" name="avisoEm" value="${exato ? esc(v.slice(3)) : ''}" aria-label="Data e hora do aviso" ${exato ? '' : 'hidden'}>`;
+}
+// Junta o select e a data/hora num valor só (undefined = faltou a data/hora).
+function valorAviso(fd) {
+  if (fd.aviso !== 'em') return fd.aviso || null;
+  return fd.avisoEm ? `em:${fd.avisoEm.slice(0, 16)}` : undefined;
+}
+function textoAviso(v) {
+  if (!v) return null;
+  if (v.startsWith('em:')) return `${dataCurta(v.slice(3, 13))} às ${v.slice(14, 19)}`;
+  return OPCOES_AVISO.find(([k]) => k === v)?.[1] ?? null;
+}
+
 function linhaItem(item, { mostrarData = false } = {}) {
   const atrasada = !item.concluida && item.data < hojeIso();
   const meta = [`<span class="tipo">${esc(item.tipo)}</span>`];
@@ -160,7 +260,7 @@ function renderTarefas() {
       <div class="grupo">${atrasadas.map((i) => linhaItem(i, { mostrarData: true })).join('')}</div>`;
   }
   html += `<div class="secao-cab"><h3>Hoje <small>${d.getDate()} ${MESES[d.getMonth()].slice(0, 3)}</small></h3></div>
-    <div class="grupo">${hoje.map((i) => linhaItem(i)).join('')}<button class="adicionar" data-nova="${h}">Adicionar tarefa</button></div>`;
+    <div class="grupo">${aniversariosNoDia(h).map((a) => linhaAniversario(a, d.getFullYear())).join('')}${hoje.map((i) => linhaItem(i)).join('')}<button class="adicionar" data-nova="${h}">Adicionar tarefa</button></div>`;
 
   // Próximos dias, agrupados por dia.
   const porDia = new Map();
@@ -208,7 +308,9 @@ function renderAgenda() {
     const s = iso(d);
     if (estado.modoAgenda === 'mes' && k >= 35 && d.getMonth() !== mes - 1) break;
     const doDia = (porDia.get(s) ?? []).filter((i) => !i.concluida);
-    const pontos = [...new Set(doDia.map((i) => i.classe))].slice(0, 3).map((c) => `<i class="${c}"></i>`).join('');
+    const classes = [...new Set(doDia.map((i) => i.classe))];
+    if (aniversariosNoDia(s).length) classes.unshift('c-aniversario');
+    const pontos = classes.slice(0, 3).map((c) => `<i class="${c}"></i>`).join('');
     celulas += `<button data-dia="${s}" class="${d.getMonth() !== mes - 1 && estado.modoAgenda === 'mes' ? 'fora' : ''} ${s === h ? 'hoje' : ''} ${s === estado.diaAgenda ? 'sel' : ''}">${d.getDate()}<div class="pontos">${pontos}</div></button>`;
   }
   const doDia = porDia.get(estado.diaAgenda) ?? [];
@@ -221,7 +323,7 @@ function renderAgenda() {
     <div class="mes-nav"><button data-mes="-1" aria-label="Anterior">‹</button><b>${esc(titulo)}</b><span><button class="hoje-btn" data-ir-hoje>Hoje</button><button data-mes="1" aria-label="Próximo">›</button></span></div>
     <div class="cal">${celulas}</div>
     <p class="dia-cab"><b>${esc(dataCurta(estado.diaAgenda))}</b> · ${esc(dataLonga(estado.diaAgenda))}</p>
-    <div class="grupo">${doDia.map((i) => linhaItem(i)).join('')}<button class="adicionar" data-nova="${estado.diaAgenda}">Adicionar neste dia</button></div>`;
+    <div class="grupo">${aniversariosNoDia(estado.diaAgenda).map((a) => linhaAniversario(a, deIso(estado.diaAgenda).getFullYear())).join('')}${doDia.map((i) => linhaItem(i)).join('')}<button class="adicionar" data-nova="${estado.diaAgenda}">Adicionar neste dia</button></div>`;
 }
 
 // ---------- Mais ----------
@@ -242,32 +344,42 @@ function renderMais() {
   const u = Dados.usuario;
   const s = Dados.status;
   const tema = localStorage.getItem('ag-tema') || 'auto';
-  const conta = (t) => Dados.lista(t).length;
+  const aguardando = Dados.lista('mensagem').filter((m) => m.aguardando).length;
+  const cursando = Dados.lista('semestre').filter((x) => x.status === 'cursando').length;
+  const item = (icone, cor, rotulo, attr, detalhe = '') => `
+    <button class="mais-item" ${attr}><span class="mais-ico" style="--m:${cor}">${ico(icone)}</span><span class="mais-rotulo">${rotulo}</span>${detalhe}${ico('seta', 'mais-seta')}</button>`;
+  const sync = s.erro ? `<small class="vermelho">${esc(s.erro)}</small>` : s.sincronizando ? '<small>Sincronizando…</small>' : `<small class="verde">${esc(quandoFoi(s.ultimo))}</small>`;
   conteudo.innerHTML = `
     <h1 class="titulo">Mais</h1>
     <div class="conta" style="margin-top:12px"><div class="avatar">${esc((u.email || '?')[0].toUpperCase())}</div><div><b>${esc(u.email)}</b><small>Mesma conta do Minhas Finanças</small></div></div>
-    <div class="grupo">
-      <button class="item-ajuste" data-sincronizar><span>Sincronização</span>${s.erro ? `<span class="vermelho">${esc(s.erro)}</span>` : s.sincronizando ? '<small>Sincronizando…</small>' : `<span class="verde">✓ ${esc(quandoFoi(s.ultimo))}</span>`}</button>
-      <div class="item-ajuste"><span>Esperando envio</span><small>${s.pendentes ? `${s.pendentes} alteração(ões)` : 'nada'}</small></div>
+
+    <div class="mais-secao">Faculdade</div>
+    <div class="grupo mais-grupo">
+      ${item('painel', '#2563eb', 'Painel do semestre', 'data-ir="painel"', cursando ? `<small>${cursando} em curso</small>` : '')}
+      ${item('faculdade', '#7c3aed', 'Faculdades e matérias', 'data-ir="faculdades"', `<small>${Dados.lista('materia').length} matéria(s)</small>`)}
+      ${item('medias', '#059669', 'Notas e médias', 'data-medias=""')}
     </div>
-    <p class="nota-rodape">Sem internet o app continua funcionando; as alterações sobem quando a conexão voltar. Toque em Sincronização para atualizar agora.</p>
-    <div class="grupo">
-      <div class="item-ajuste"><span>Faculdades</span><small>${conta('faculdade')}</small></div>
-      <div class="item-ajuste"><span>Matérias</span><small>${conta('materia')}</small></div>
-      <div class="item-ajuste"><span>Projetos / RICEs</span><small>${conta('projeto')} / ${conta('rice')}</small></div>
-      <div class="item-ajuste"><span>Notas</span><small>${conta('nota')}</small></div>
+
+    <div class="mais-secao">Claude</div>
+    <div class="grupo mais-grupo">
+      ${item('chat', '#d97706', 'Chats com o Claude', 'data-ir="chats"', aguardando ? `<small class="mais-badge">${aguardando} aguardando</small>` : `<small>${Dados.lista('agente').length} chat(s)</small>`)}
     </div>
-    <p class="nota-rodape">Faculdades, semestres e matérias são cadastrados no computador. Os chats com o Claude também ficam só lá.</p>
-    <div class="grupo">
-      <button class="item-ajuste" data-medias=""><span>📊 Notas e médias</span><small>›</small></button>
-      <button class="item-ajuste" data-avisos><span>🔔 Avisos no iPhone</span><small>›</small></button>
-      <button class="item-ajuste" data-calendario><span>📅 Calendário do iPhone</span><small>›</small></button>
-      <button class="item-ajuste" data-buscar><span>🔍 Buscar</span><small>›</small></button>
+
+    <div class="mais-secao">Ferramentas</div>
+    <div class="grupo mais-grupo">
+      ${item('buscar', '#0891b2', 'Buscar', 'data-buscar')}
+      ${item('sino', '#dc2626', 'Avisos no iPhone', 'data-avisos')}
+      ${item('calendario', '#db2777', 'Calendário do iPhone', 'data-calendario')}
     </div>
-    <div class="grupo">
-      <div class="item-ajuste"><span>Tema</span><div class="seg" style="margin:0;min-width:190px">${['auto', 'claro', 'escuro'].map((t) => `<button data-tema="${t}" class="${tema === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+
+    <div class="mais-secao">App</div>
+    <div class="grupo mais-grupo">
+      <div class="mais-item"><span class="mais-ico" style="--m:#475569">${ico('tema')}</span><span class="mais-rotulo">Tema</span>
+        <div class="seg" style="margin:0;min-width:180px">${['auto', 'claro', 'escuro'].map((t) => `<button data-tema="${t}" class="${tema === t ? 'on' : ''}">${t[0].toUpperCase() + t.slice(1)}</button>`).join('')}</div></div>
+      ${item('sync', '#16a34a', 'Sincronização', 'data-sincronizar', `${sync}${s.pendentes ? `<small>· ${s.pendentes} p/ enviar</small>` : ''}`)}
     </div>
-    <div class="grupo"><button class="item-ajuste vermelho" data-sair>Sair da conta</button></div>`;
+    <p class="nota-rodape">Sem internet o app continua funcionando; as alterações sobem quando a conexão voltar.</p>
+    <div class="grupo mais-grupo"><button class="mais-item vermelho" data-sair><span class="mais-ico" style="--m:#dc2626">${ico('sair')}</span><span class="mais-rotulo">Sair da conta</span></button></div>`;
 }
 function aplicarTema() {
   const t = localStorage.getItem('ag-tema') || 'auto';
@@ -276,19 +388,39 @@ function aplicarTema() {
 }
 
 // ---------- Navegação ----------
-const TELAS = { tarefas: renderTarefas, agenda: renderAgenda, notas: () => Notas.render(), projetos: () => Projetos.render(), mais: renderMais };
+const TELAS = {
+  tarefas: renderTarefas, agenda: renderAgenda, notas: () => Notas.render(), projetos: () => Projetos.render(), mais: renderMais,
+  painel: () => Faculdades.renderPainel(), faculdades: () => Faculdades.render(), chats: () => Chats.render(), chat: () => Chats.renderConversa(),
+};
+// Telas que ficam "dentro" do Mais (a aba Mais continua marcada e há um botão de voltar).
+const SUBTELAS = { painel: 'mais', faculdades: 'mais', chats: 'mais', chat: 'chats' };
+const ABAS = [['tarefas', 'Tarefas'], ['agenda', 'Agenda'], ['notas', 'Notas'], ['projetos', 'Projetos'], ['mais', 'Mais']];
+function desenharAbas() {
+  const ativa = estado.aba === 'chat' ? 'mais' : (SUBTELAS[estado.aba] ?? estado.aba);
+  $('#abas').innerHTML = ABAS.map(([k, r]) => `<button data-aba="${k}" class="${k === ativa ? 'ativa' : ''}" ${k === ativa ? 'aria-current="page"' : ''}><span class="aba-ico">${ico(k)}</span>${r}</button>`).join('');
+}
+function ajustarFab() {
+  $('#fab').hidden = ['mais', 'faculdades', 'chats', 'chat'].includes(estado.aba) || (estado.aba === 'notas' && Notas.aberta());
+  document.body.classList.toggle('em-conversa', estado.aba === 'chat');
+}
 function renderizar() {
   const y = window.scrollY;
   TELAS[estado.aba]();
-  window.scrollTo(0, y);
-  $('#fab').hidden = estado.aba === 'mais';
+  if (estado.aba !== 'chat') window.scrollTo(0, y);
+  ajustarFab();
 }
 function irPara(aba) {
+  if (estado.aba === 'notas') Notas.salvar(); // texto da nota aberta que ainda não foi salvo
   estado.aba = aba;
-  document.querySelectorAll('#abas button').forEach((b) => b.classList.toggle('ativa', b.dataset.aba === aba));
+  desenharAbas();
   TELAS[aba]();
-  window.scrollTo(0, 0);
-  $('#fab').hidden = aba === 'mais';
+  if (aba !== 'chat') window.scrollTo(0, 0);
+  ajustarFab();
+}
+// Cabeçalho das subtelas: "‹ Mais" + título grande.
+function cabecalhoSubtela(titulo, { voltar = 'mais', rotuloVoltar = 'Mais', acao = '' } = {}) {
+  return `<div class="subtela-topo"><button class="voltar" data-ir="${voltar}">${ico('voltar')}${esc(rotuloVoltar)}</button>${acao}</div>
+    <h1 class="titulo">${esc(titulo)}</h1>`;
 }
 
 // ---------- Sheet (painel de baixo) ----------
@@ -369,6 +501,7 @@ function definirStatus(tabela, uid, status) {
   if (geradas.length) return null;
   const data = proximaData(antes.data, antes.repetir);
   const { uid: _u, modificado_em: _m, status: _s, criada_em: _c, gerada_de: _g, nota_obtida: _n, ...copia } = antes;
+  if (String(copia.aviso ?? '').startsWith('em:')) copia.aviso = null;
   Dados.salvar(tabela, null, { ...copia, data, status: 'pendente', gerada_de: uid });
   return data;
 }
@@ -404,6 +537,7 @@ function abrirDetalhe(origem, uid) {
     nota ? ['Nota', nota.titulo] : null,
     reg.prioridade && PRIORIDADES[reg.prioridade] ? ['Prioridade', PRIORIDADES[reg.prioridade]] : null,
     reg.repetir && REPETICOES[reg.repetir] ? ['Repete', REPETICOES[reg.repetir]] : null,
+    reg.aviso ? ['Aviso', textoAviso(reg.aviso)] : null,
     origem === 'atividade' && reg.tipo !== 'tarefa' ? ['Nota obtida', reg.nota_obtida != null ? `${numBR(reg.nota_obtida)} (peso ${numBR(reg.peso ?? 1)})` : `ainda não (peso ${numBR(reg.peso ?? 1)})`] : null,
     ['Situação', reg.status === 'concluida' ? '✓ Concluída' : 'Pendente'],
   ].filter(Boolean);
@@ -458,6 +592,7 @@ function abrirFormTarefa({ origem = null, uid = null, data = null, vinculo = nul
     titulo: reg?.titulo ?? titulo, descricao: reg?.descricao ?? '', data: reg?.data ?? data ?? hojeIso(), hora: reg?.hora ?? '',
     tipo: reg?.tipo ?? 'tarefa', materia: reg?.materia_id ?? null, rice: reg?.rice_id ?? null, nota: reg?.nota_id ?? notaUid,
     prioridade: reg?.prioridade ?? '', repetir: reg?.repetir ?? '', peso: reg?.peso ?? null, notaObtida: reg?.nota_obtida ?? null,
+    aviso: reg?.aviso ?? null,
   };
   const h = hojeIso();
   abrirSheet(`
@@ -488,6 +623,7 @@ function abrirFormTarefa({ origem = null, uid = null, data = null, vinculo = nul
       <div class="seg seg-prio">${[['', 'Sem'], ...Object.entries(PRIORIDADES)].map(([k, r]) => `<button type="button" data-prio="${k}" class="${k ? `prio-${k}` : ''} ${String(f.prioridade) === k ? 'on' : ''}">${r}</button>`).join('')}</div>
       <div class="rotulo">Repetir</div>
       <select class="seletor" name="repetir"><option value="">Não repetir</option>${Object.entries(REPETICOES).map(([k, r]) => `<option value="${k}" ${k === f.repetir ? 'selected' : ''}>${r}</option>`).join('')}</select>
+      ${campoAviso(f.aviso)}
       <input type="hidden" name="tipo" value="${esc(f.tipo)}"><input type="hidden" name="vinculo" value="${v}"><input type="hidden" name="prioridade" value="${esc(String(f.prioridade))}">
       <button class="botao" type="submit">${reg ? 'Salvar' : 'Criar tarefa'}</button>
     </form>`, { cheia: false });
@@ -516,9 +652,11 @@ function salvarFormTarefa(form) {
   const titulo = fd.titulo.trim();
   if (!titulo) return toast('Escreva o título.', { erro: true });
   if (!fd.data) return toast('Escolha a data.', { erro: true });
+  const aviso = valorAviso(fd);
+  if (aviso === undefined) return toast('Escolha a data e a hora do aviso.', { erro: true });
   const base = {
     titulo, descricao: fd.descricao.trim() || null, data: fd.data, hora: fd.hora || null,
-    prioridade: fd.prioridade ? Number(fd.prioridade) : null, repetir: fd.repetir || null,
+    prioridade: fd.prioridade ? Number(fd.prioridade) : null, repetir: fd.repetir || null, aviso,
   };
   const destino = ORIGEM_DO_VINCULO[v];
   let campos;
@@ -581,6 +719,7 @@ function abrirFormLembrete({ uid = null, data = null } = {}) {
       <select class="seletor" name="materia">${opMat(fac, reg?.materia_id)}</select>
       <div class="rotulo">Quando</div>
       <div class="linha-campos"><input type="date" name="data" value="${esc(reg?.data ?? data ?? hojeIso())}" required><input type="time" name="hora" value="${esc(reg?.hora ?? '')}" aria-label="Hora (opcional)"></div>
+      ${campoAviso(reg?.aviso)}
       <button class="botao" type="submit">Salvar lembrete</button>
     </form>`);
   const form = $('#formLembrete');
@@ -590,7 +729,9 @@ function abrirFormLembrete({ uid = null, data = null } = {}) {
 function salvarFormLembrete(form) {
   const fd = Object.fromEntries(new FormData(form));
   if (!fd.titulo.trim()) return toast('Escreva o título.', { erro: true });
-  const campos = { titulo: fd.titulo.trim(), descricao: fd.descricao.trim() || null, faculdade_id: fd.faculdade, materia_id: fd.materia || null, data: fd.data, hora: fd.hora || null };
+  const aviso = valorAviso(fd);
+  if (aviso === undefined) return toast('Escolha a data e a hora do aviso.', { erro: true });
+  const campos = { titulo: fd.titulo.trim(), descricao: fd.descricao.trim() || null, faculdade_id: fd.faculdade, materia_id: fd.materia || null, data: fd.data, hora: fd.hora || null, aviso };
   const uid = form.dataset.uid || null;
   Dados.salvar('lembrete', uid, uid ? campos : { ...campos, status: 'pendente' });
   toast(uid ? 'Salvo.' : 'Lembrete criado.');
@@ -603,16 +744,21 @@ function abrirEscolhaNovo(data) {
     <div class="lista-sheet">
       <button data-novo-tipo="tarefa">☑️ Tarefa <small>›</small></button>
       <button data-novo-tipo="lembrete">🔔 Lembrete <small>›</small></button>
+      <button data-novo-tipo="aniversario">🎂 Aniversário <small>›</small></button>
     </div>`);
   sheet.dataset.dataNovo = data ?? '';
 }
 
 // ---------- Eventos ----------
 document.addEventListener('click', (e) => {
-  const t = e.target.closest('button, [data-item], [data-dia]');
+  const t = e.target.closest('button, [data-item], [data-dia], [data-aniversario]');
   if (!t) return;
   const d = t.dataset;
   if (d.aba) return irPara(d.aba);
+  if (d.aniversario) return abrirDetalheAniversario(d.aniversario);
+  if (d.editarAniversario) return abrirFormAniversario({ uid: d.editarAniversario });
+  if (d.excluirAniversario) { fecharSheet(); return excluirComDesfazer('aniversario', d.excluirAniversario, 'Aniversário excluído.'); }
+  if (d.ir) return irPara(d.ir);
   if ('fechar' in d) return fecharSheet();
   if (d.concluir) {
     e.stopPropagation();
@@ -626,6 +772,7 @@ document.addEventListener('click', (e) => {
   if (d.nova) return abrirEscolhaNovo(d.nova);
   if (d.novoTipo) {
     const data = sheet.dataset.dataNovo || null;
+    if (d.novoTipo === 'aniversario') return abrirFormAniversario({ data });
     return d.novoTipo === 'tarefa' ? abrirFormTarefa({ data }) : abrirFormLembrete({ data });
   }
   if (d.editar) { const [o, u] = d.editar.split(':'); return abrirFormTarefa({ origem: o, uid: u }); }
@@ -678,11 +825,17 @@ document.addEventListener('click', (e) => {
 });
 document.addEventListener('change', (e) => {
   if (e.target.name === 'data' && e.target.form?.id === 'formTarefa') marcarData(e.target.form);
+  if (e.target.matches?.('[data-campo-aviso]')) {
+    const em = e.target.form.avisoEm;
+    em.hidden = e.target.value !== 'em';
+    if (!em.hidden) em.focus();
+  }
 });
 document.addEventListener('submit', (e) => {
   const f = e.target;
   if (f.id === 'formTarefa') { e.preventDefault(); salvarFormTarefa(f); }
   if (f.id === 'formLembrete') { e.preventDefault(); salvarFormLembrete(f); }
+  if (f.id === 'formAniversario') { e.preventDefault(); salvarFormAniversario(f); }
 });
 $('#fab').addEventListener('click', () => {
   if (estado.aba === 'notas') return Notas.nova();

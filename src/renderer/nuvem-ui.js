@@ -16,11 +16,11 @@ function desenharBotaoNuvem(s) {
   statusNuvem = s;
   const texto = document.getElementById('nuvem-texto');
   let estado = 'desconectado';
-  let rotulo = '📱 Conectar ao celular';
+  let rotulo = 'Conectar ao celular';
   if (s?.conectado) {
-    if (s.sincronizando) { estado = 'sincronizando'; rotulo = '📱 Sincronizando…'; }
-    else if (s.erro) { estado = 'erro'; rotulo = /internet/i.test(s.erro) ? '📱 Sem internet' : '📱 Erro ao sincronizar'; }
-    else { estado = 'ok'; rotulo = `📱 Sincronizado · ${quandoFoi(s.ultimo)}`; }
+    if (s.sincronizando) { estado = 'sincronizando'; rotulo = 'Sincronizando…'; }
+    else if (s.erro) { estado = 'erro'; rotulo = /internet/i.test(s.erro) ? 'Sem internet' : 'Erro ao sincronizar'; }
+    else { estado = 'ok'; rotulo = `Sincronizado · ${quandoFoi(s.ultimo)}`; }
   }
   botaoNuvem.dataset.estado = estado;
   texto.textContent = rotulo;
@@ -144,7 +144,8 @@ let redesenhoPendente = false;
 function redesenharSePuder() {
   const editandoNota = document.activeElement?.closest?.('.nota-folha') || (typeof N !== 'undefined' && N.sujo);
   const modalAberto = !modal.classList.contains('oculto');
-  if (editandoNota || modalAberto) {
+  const escrevendoChat = estado.chatEnviando || !!document.querySelector('.chat-envio textarea')?.value.trim() || estado.chatImagens.length > 0;
+  if (editandoNota || modalAberto || escrevendoChat) {
     redesenhoPendente = true;
     return;
   }

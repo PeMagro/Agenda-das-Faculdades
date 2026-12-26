@@ -220,13 +220,14 @@ const METODOS_TELA = new Set([
   'listarAgentes', 'obterAgente', 'criarAgente', 'atualizarAgente', 'excluirAgente',
   'listarMensagens', 'limparMensagens',
   'obterMateriaDetalhe', 'definirNotaAtividade', 'buscar', 'painel',
+  'listarAniversarios', 'obterAniversario', 'criarAniversario', 'atualizarAniversario', 'excluirAniversario',
 ]);
 
 // Exclusões que podem ser desfeitas: guarda o que foi apagado (com as cascatas) por alguns minutos.
 const EXCLUSOES = {
   excluirFaculdade: 'faculdade', excluirSemestre: 'semestre', excluirMateria: 'materia', excluirAtividade: 'atividade',
   excluirLembrete: 'lembrete', excluirProjeto: 'projeto', excluirRice: 'rice', excluirTarefaRice: 'tarefa_rice',
-  excluirColecao: 'colecao', excluirNota: 'nota', excluirTarefaAvulsa: 'tarefa_avulsa',
+  excluirColecao: 'colecao', excluirNota: 'nota', excluirTarefaAvulsa: 'tarefa_avulsa', excluirAniversario: 'aniversario',
 };
 const desfazer = new Map(); // token -> { snapshot, expira }
 
@@ -481,15 +482,19 @@ async function chamarAgente(agente, prompt, imagens, { resumir }) {
 
 ipcMain.handle('claude:status', () => obterStatusClaude());
 
-ipcMain.handle('claude:enviar', responder(async ({ agenteId, mensagem, imagens }) => {
-  const texto = typeof mensagem === 'string' ? mensagem.trim() : '';
-  const validas = validarImagens(imagens);
-  if (!texto && !validas.length) throw new Error('Digite uma mensagem ou anexe uma imagem.');
-  const agente = banco.obterAgente(agenteId);
-  const historicoAnterior = banco.listarMensagens(agente.id);
-  const anexos = await salvarImagens(agente.id, validas);
-  banco.adicionarMensagem({ agenteId: agente.id, papel: 'user', conteudo: texto, anexos });
+// Uma conversa por vez em cada chat (PC e celular podem mandar ao mesmo tempo; a sessão do Claude Code é uma só).
+const filasChat = new Map();
+function naFilaDoChat(agenteId, fn) {
+  const anterior = filasChat.get(agenteId) ?? Promise.resolve();
+  const atual = anterior.catch(() => {}).then(fn);
+  filasChat.set(agenteId, atual);
+  atual.finally(() => { if (filasChat.get(agenteId) === atual) filasChat.delete(agenteId); }).catch(() => {});
+  return atual;
+}
 
+// Chama o Claude Code com a sessão do chat (ou, sem sessão, com o histórico salvo) e grava a resposta.
+async function responderAgente(agenteId, texto, validas, historicoAnterior) {
+  const agente = banco.obterAgente(agenteId);
   let resultado;
   if (RE_SESSAO.test(agente.sessao_id ?? '')) {
     try {
@@ -506,7 +511,54 @@ ipcMain.handle('claude:enviar', responder(async ({ agenteId, mensagem, imagens }
   const mensagemId = banco.adicionarMensagem({ agenteId: agente.id, papel: 'assistant', conteudo: resultado.texto });
   if (resultado.sessaoId) banco.definirSessaoAgente({ id: agente.id, sessaoId: resultado.sessaoId });
   return { id: mensagemId, conteudo: resultado.texto, custo: resultado.custo };
+}
+
+ipcMain.handle('claude:enviar', responder(async ({ agenteId, mensagem, imagens }) => {
+  const texto = typeof mensagem === 'string' ? mensagem.trim() : '';
+  const validas = validarImagens(imagens);
+  if (!texto && !validas.length) throw new Error('Digite uma mensagem ou anexe uma imagem.');
+  const agente = banco.obterAgente(agenteId);
+  return naFilaDoChat(agente.id, async () => {
+    const historicoAnterior = banco.listarMensagens(agente.id);
+    const anexos = await salvarImagens(agente.id, validas);
+    banco.adicionarMensagem({ agenteId: agente.id, papel: 'user', conteudo: texto, anexos });
+    const r = await responderAgente(agente.id, texto, validas, historicoAnterior);
+    nuvem?.agendar(300); // a resposta já sobe para o celular ver
+    return r;
+  });
 }));
+
+// Mensagens mandadas pelo celular (aguardando = 1): o Claude Code deste PC responde e a resposta sobe pela sincronização.
+let processandoChats = null;
+const emAndamentoChat = new Set();
+function processarChatsPendentes() {
+  if (processandoChats) return processandoChats;
+  processandoChats = (async () => {
+    for (;;) {
+      const pendentes = banco.listarMensagensAguardando().filter((m) => !emAndamentoChat.has(m.id));
+      if (!pendentes.length) break;
+      const status = await obterStatusClaude();
+      for (const m of pendentes) {
+        emAndamentoChat.add(m.id);
+        try {
+          await naFilaDoChat(m.agente_id, async () => {
+            if (!status.disponivel) throw new Error('O Claude Code não está disponível neste computador.');
+            const historico = banco.listarMensagensAntesDe(m.agente_id, m.id);
+            await responderAgente(m.agente_id, m.conteudo, [], historico);
+            banco.concluirMensagemAguardando({ id: m.id });
+          });
+        } catch (e) {
+          try { banco.concluirMensagemAguardando({ id: m.id, erro: e.message }); } catch { /* mensagem apagada no meio */ }
+        } finally {
+          emAndamentoChat.delete(m.id);
+        }
+        janela?.webContents.send('nuvem:dados');
+        nuvem?.agendar(300);
+      }
+    }
+  })().finally(() => { processandoChats = null; });
+  return processandoChats;
+}
 
 // ---------- Claude: plano de estudos e resumo de nota ----------
 
@@ -778,11 +830,13 @@ function iniciarNuvem() {
     chave: CONFIG_NUVEM.publishableKey,
     armazenamento: armazenamentoSessao(),
     pastaImagens: PASTA_IMAGENS_NOTAS,
-    aoMudarDados: () => janela?.webContents.send('nuvem:dados'),
+    aoMudarDados: () => { janela?.webContents.send('nuvem:dados'); processarChatsPendentes().catch(() => {}); },
     aoMudarStatus: (s) => janela?.webContents.send('nuvem:status', s),
   });
   nuvem.agendar(1500);
-  setInterval(() => nuvem.sincronizar().catch(() => {}), 60 * 1000);
+  // A cada 20 s: mensagens de chat mandadas pelo celular chegam (e são respondidas) rápido.
+  setInterval(() => nuvem.sincronizar().catch(() => {}), 20 * 1000);
+  setTimeout(() => processarChatsPendentes().catch(() => {}), 5000); // pendentes de quando o app estava fechado
 }
 
 ipcMain.handle('nuvem:status', responder(async () => ({ ...(await nuvem.status()), link: LINK_CELULAR })));

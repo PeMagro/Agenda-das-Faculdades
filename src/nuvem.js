@@ -35,6 +35,9 @@ function traduzir(e) {
 }
 const instante = (s) => (s ? Date.parse(s) : 0);
 
+// Entraram na sincronização depois (v1.4): se o Supabase ainda tiver a lista antiga de tabelas, esperam na fila.
+const TABELAS_NOVAS_SERVIDOR = ['agente', 'mensagem', 'aniversario'];
+
 class Nuvem {
   /**
    * @param {{ banco, url: string, chave: string, armazenamento, pastaImagens: string, aoMudarDados?: () => void, aoMudarStatus?: (s) => void }} o
@@ -232,8 +235,12 @@ class Nuvem {
   }
 
   async _enviar(userId) {
+    // Tabelas que o servidor ainda não aceita (SQL novo ainda não rodado no Supabase): ficam esperando na fila
+    // sem travar o resto da sincronização.
+    let pular = [];
     for (;;) {
-      const fila = this.db.prepare('SELECT seq, tabela, uid FROM sync_fila ORDER BY seq LIMIT 200').all();
+      const filtro = pular.length ? `WHERE tabela NOT IN (${pular.map(() => '?').join(',')})` : '';
+      const fila = this.db.prepare(`SELECT seq, tabela, uid FROM sync_fila ${filtro} ORDER BY seq LIMIT 200`).all(...pular);
       if (!fila.length) return;
       const registros = fila.filter((f) => TABELAS_SYNC.includes(f.tabela) && f.uid).map((f) => this._registroLocal(f));
       for (const r of registros) {
@@ -244,6 +251,10 @@ class Nuvem {
           registros.map(({ tabela, uid, dados, modificado_em, excluido }) => ({ tabela, uid, dados, modificado_em, excluido })),
           { onConflict: 'user_id,tabela,uid' },
         );
+        if (error?.code === '23514' && !pular.length && registros.some((r) => TABELAS_NOVAS_SERVIDOR.includes(r.tabela))) {
+          pular = TABELAS_NOVAS_SERVIDOR;
+          continue;
+        }
         if (error) throw error;
       }
       // Só sai da fila o que foi enviado; se mudou durante o envio, ganhou outro seq e vai na próxima.

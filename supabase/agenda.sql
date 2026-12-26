@@ -9,7 +9,7 @@ create table if not exists public.agenda_registros (
   user_id        uuid not null default auth.uid() references auth.users (id) on delete cascade,
   tabela         text not null check (tabela in (
                    'faculdade', 'semestre', 'materia', 'atividade', 'lembrete',
-                   'projeto', 'rice', 'tarefa_rice', 'colecao', 'nota', 'tarefa_avulsa')),
+                   'projeto', 'rice', 'tarefa_rice', 'colecao', 'nota', 'tarefa_avulsa', 'agente', 'mensagem', 'aniversario')),
   uid            text not null check (uid ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'),
   dados          jsonb not null default '{}'::jsonb check (pg_column_size(dados) < 1048576),
   modificado_em  timestamptz not null,                -- quando o registro mudou no aparelho
@@ -17,6 +17,12 @@ create table if not exists public.agenda_registros (
   atualizado_em  timestamptz not null default now(),  -- quando chegou ao servidor (cursor da sincronização)
   primary key (user_id, tabela, uid)
 );
+
+-- v1.4: chats com o Claude e aniversários também sincronizam. Atualiza a lista de tabelas de quem já tinha criado a tabela.
+alter table public.agenda_registros drop constraint if exists agenda_registros_tabela_check;
+alter table public.agenda_registros add constraint agenda_registros_tabela_check check (tabela in (
+  'faculdade', 'semestre', 'materia', 'atividade', 'lembrete',
+  'projeto', 'rice', 'tarefa_rice', 'colecao', 'nota', 'tarefa_avulsa', 'agente', 'mensagem', 'aniversario'));
 
 create index if not exists idx_agenda_registros_cursor on public.agenda_registros (user_id, atualizado_em);
 

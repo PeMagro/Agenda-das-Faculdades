@@ -2,7 +2,8 @@
 // Tudo fica em memória + localStorage (abre sem internet); alterações entram numa fila e sobem quando der.
 // Conflito: vence a alteração mais recente (modificado_em), igual no computador e no servidor.
 const Dados = (() => {
-  const TABELAS = ['faculdade', 'semestre', 'materia', 'projeto', 'rice', 'colecao', 'nota', 'atividade', 'lembrete', 'tarefa_rice', 'tarefa_avulsa'];
+  // agente/mensagem = chats com o Claude (quem responde é o PC: mensagens do celular vão com aguardando = 1).
+  const TABELAS = ['faculdade', 'semestre', 'materia', 'projeto', 'rice', 'colecao', 'nota', 'atividade', 'lembrete', 'tarefa_rice', 'tarefa_avulsa', 'agente', 'mensagem', 'aniversario'];
   // Ao excluir um pai, o que acontece com os filhos (espelha os ON DELETE do banco do computador).
   const CASCATAS = {
     faculdade: [['semestre', 'faculdade_id', 'apagar'], ['lembrete', 'faculdade_id', 'apagar']],
@@ -12,6 +13,7 @@ const Dados = (() => {
     rice: [['tarefa_rice', 'rice_id', 'apagar'], ['nota', 'rice_id', 'limpar']],
     colecao: [['nota', 'colecao_id', 'apagar']],
     nota: [['atividade', 'nota_id', 'limpar'], ['tarefa_rice', 'nota_id', 'limpar'], ['tarefa_avulsa', 'nota_id', 'limpar']],
+    agente: [['mensagem', 'agente_id', 'apagar']],
   };
   const BUCKET = 'agenda-imagens';
   const SOBREPOSICAO_MS = 15000;
@@ -127,7 +129,7 @@ const Dados = (() => {
     const atual = R[t].get(id) ?? {};
     const reg = { ...atual, ...campos, uid: id, modificado_em: new Date().toISOString() };
     if (novo) {
-      const campoCriacao = { atividade: 'criada_em', tarefa_rice: 'criada_em', tarefa_avulsa: 'criada_em', colecao: 'criada_em', nota: 'criada_em', lembrete: 'criado_em', projeto: 'criado_em', rice: 'criado_em' }[t];
+      const campoCriacao = { atividade: 'criada_em', tarefa_rice: 'criada_em', tarefa_avulsa: 'criada_em', colecao: 'criada_em', nota: 'criada_em', lembrete: 'criado_em', projeto: 'criado_em', rice: 'criado_em', agente: 'criado_em', mensagem: 'criada_em', aniversario: 'criado_em' }[t];
       if (campoCriacao && !reg[campoCriacao]) reg[campoCriacao] = agoraLocal();
     }
     if (t === 'nota') reg.atualizada_em = agoraLocal();
@@ -197,9 +199,15 @@ const Dados = (() => {
   }
 
   async function enviar() {
-    while (fila.size) {
-      const lote = [...fila.entries()].slice(0, 200);
+    // Chats entraram na sincronização depois: se o servidor ainda recusa essas tabelas, elas esperam na fila
+    // sem travar o resto.
+    const novas = ['agente', 'mensagem', 'aniversario'];
+    let pular = [];
+    for (;;) {
+      const lote = [...fila.entries()].filter(([, r]) => !pular.includes(r.tabela)).slice(0, 200);
+      if (!lote.length) return;
       const { error } = await sb.from('agenda_registros').upsert(lote.map(([, r]) => r), { onConflict: 'user_id,tabela,uid' });
+      if (error?.code === '23514' && !pular.length && lote.some(([, r]) => novas.includes(r.tabela))) { pular = novas; continue; }
       if (error) throw error;
       // Só remove se não mudou de novo enquanto enviava.
       for (const [chave, r] of lote) if (fila.get(chave) === r) fila.delete(chave);

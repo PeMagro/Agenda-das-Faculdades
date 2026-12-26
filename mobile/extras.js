@@ -79,7 +79,7 @@ function abrirMedias() {
         const md = mediaDa(m);
         return `<button data-medias="${m.uid}"><span>${esc(m.nome)}<em class="sub-linha">${md.total ? `${md.comNota}/${md.total} nota(s)${md.situacao === 'em_andamento' ? ` · precisa de ${numBR(md.precisa)}` : ''}` : 'sem provas cadastradas'}</em></span>${seloMedia(md)}</button>`;
       }).join('')}</div>`).join('')
-      : '<div class="vazio">Nenhum semestre marcado como "Cursando".<br>Marque no computador, em Faculdades e matérias.</div>'}`, { cheia: true });
+      : '<div class="vazio">Nenhum semestre marcado como "Cursando".<br>Marque em Mais › Faculdades e matérias.</div>'}`, { cheia: true });
 }
 
 const SITUACOES = {
@@ -102,7 +102,7 @@ function abrirMateria(uid) {
   const rolagem = sheet.querySelector('.materia-sheet') ? sheet.scrollTop : 0;
   abrirSheet(`
     <div class="materia-sheet">
-      <div class="sheet-topo"><button data-fechar>Fechar</button><b></b><span></span></div>
+      <div class="sheet-topo"><button data-fechar>Fechar</button><b></b><button data-editar-materia="${uid}">Editar</button></div>
       <h2 style="margin:0 0 2px;font-size:21px">${esc(m.nome)}</h2>
       <p class="sub" style="margin:0 0 12px">${esc([f?.nome, s ? `Semestre ${s.numero}` : '', m.professor ? `Prof. ${m.professor}` : '', textoAula(m)].filter(Boolean).join(' · '))}</p>
       <div class="media-cartoes">
@@ -120,7 +120,7 @@ function abrirMateria(uid) {
             <label><small>Peso</small><input inputmode="decimal" data-peso-de="${a.uid}" value="${a.peso != null ? esc(numBR(a.peso)) : ''}" placeholder="1" maxlength="6"></label>
           </div>`).join('')}
         </div>
-        <p class="nota-rodape" style="margin-top:-6px">Sem peso, a avaliação vale 1. A média mínima e o horário das aulas são definidos no computador.</p>` : ''}
+        <p class="nota-rodape" style="margin-top:-6px">Sem peso, a avaliação vale 1. Para mudar a média mínima ou o horário das aulas, toque em Editar.</p>` : ''}
     </div>`, { cheia: true });
   if (rolagem) sheet.scrollTop = rolagem;
 }
@@ -191,6 +191,13 @@ async function abrirAvisos() {
         <input type="time" name="resumoHora" value="${esc(cfg.resumo_hora)}" aria-label="Hora do resumo">
       </div>
       <p class="nota-rodape" style="margin-top:-6px">O resumo traz o que vence hoje, as provas e trabalhos de amanhã e as atrasadas. Os avisos do computador são configurados lá, em ⚙️ Ajustes.</p>
+      <div class="rotulo">Também chegam sozinhos</div>
+      <ul class="lista-regras">
+        <li>📌 Tarefas sem horário: na véspera às 20h e no dia às 8h</li>
+        <li>📚 Provas e trabalhos: 3 dias antes, às 8h</li>
+        <li>🎂 Aniversários: no dia, às 8h</li>
+        <li>⏰ Aviso próprio: escolha em "Avisar no iPhone", ao criar ou editar uma tarefa ou lembrete</li>
+      </ul>
       ${sub ? '<button type="button" class="botao secundario" data-aviso-teste>Mostrar um aviso de teste</button>' : ''}
     </form>`);
 }

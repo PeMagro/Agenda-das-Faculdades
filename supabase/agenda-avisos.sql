@@ -92,8 +92,9 @@ revoke execute on function public.agenda_segredo_ok(text) from public, anon, aut
 
 -- ---------- Itens pendentes de um usuário (tarefas, provas, trabalhos, projetos e lembretes) ----------
 
+drop function if exists public.agenda_itens_pendentes(uuid, date, date);
 create or replace function public.agenda_itens_pendentes(p_user uuid, p_de date, p_ate date)
-returns table (tabela text, uid text, titulo text, tipo text, onde text, data date, hora text)
+returns table (tabela text, uid text, titulo text, tipo text, onde text, data date, hora text, aviso text)
 language sql stable security definer set search_path = public as $$
   select r.tabela, r.uid, r.dados->>'titulo',
          case r.tabela when 'atividade' then coalesce(r.dados->>'tipo', 'tarefa')
@@ -104,7 +105,8 @@ language sql stable security definer set search_path = public as $$
                        when 'lembrete' then f.dados->>'nome'
                        else n.dados->>'titulo' end,
          (r.dados->>'data')::date,
-         nullif(r.dados->>'hora', '')
+         nullif(r.dados->>'hora', ''),
+         nullif(r.dados->>'aviso', '')
   from agenda_registros r
   left join agenda_registros m  on r.tabela = 'atividade'     and m.user_id = r.user_id  and m.tabela = 'materia'   and m.uid = r.dados->>'materia_id'
   left join agenda_registros ri on r.tabela = 'tarefa_rice'   and ri.user_id = r.user_id and ri.tabela = 'rice'     and ri.uid = r.dados->>'rice_id'
@@ -141,6 +143,9 @@ declare
   partes   text[];
   avisos   jsonb := '[]'::jsonb;
   a        jsonb;
+  momento  timestamp;
+  hora_ok  boolean;
+  quando   text;
 begin
   if not agenda_segredo_ok(p_segredo) then
     raise exception 'não autorizado' using errcode = '42501';
@@ -200,6 +205,100 @@ begin
             'titulo', format('☀️ Seu dia: %s item(ns) para hoje', n_hoje),
             'corpo', array_to_string(partes, ' · '),
             'url', '/#tarefas', 'etiqueta', 'resumo');
+        end if;
+      end if;
+    end if;
+
+    -- 3) Itens sem horário: no dia às 8h e na véspera às 20h (um aviso só para todos).
+    --    Provas e trabalhos (com ou sem horário) ganham também um aviso 3 dias antes, às 8h.
+    if agora >= hoje + time '08:00' and agora <= hoje + time '12:00' then
+      insert into agenda_avisos_enviados (user_id, chave) values (u.user_id, 'd:' || hoje) on conflict do nothing;
+      if found then
+        select count(*), string_agg(x.titulo, ', ' order by x.titulo) filter (where rn <= 4)
+          into n_hoje, lista
+          from (select y.*, row_number() over (order by y.titulo) rn
+                  from agenda_itens_pendentes(u.user_id, hoje, hoje) y
+                 where y.hora is null or y.hora !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$') x;
+        if n_hoje > 0 then
+          avisos := avisos || jsonb_build_object(
+            'titulo', format('📌 Hoje: %s item(ns) sem horário', n_hoje),
+            'corpo', lista || case when n_hoje > 4 then format(' e mais %s', n_hoje - 4) else '' end,
+            'url', '/#tarefas', 'etiqueta', 'dia');
+        end if;
+        select string_agg(case x.tipo when 'prova' then 'Prova ' else 'Trabalho ' end || x.titulo, ', ' order by x.titulo)
+          into provas
+          from agenda_itens_pendentes(u.user_id, hoje + 3, hoje + 3) x where x.tipo in ('prova', 'trabalho');
+        if provas is not null then
+          avisos := avisos || jsonb_build_object('titulo', '📚 Daqui a 3 dias', 'corpo', provas, 'url', '/#tarefas', 'etiqueta', 'em3dias');
+        end if;
+      end if;
+    end if;
+    if agora >= hoje + time '20:00' then
+      insert into agenda_avisos_enviados (user_id, chave) values (u.user_id, 'v:' || hoje) on conflict do nothing;
+      if found then
+        select count(*), string_agg(x.titulo, ', ' order by x.titulo) filter (where rn <= 4)
+          into n_hoje, lista
+          from (select y.*, row_number() over (order by y.titulo) rn
+                  from agenda_itens_pendentes(u.user_id, amanha, amanha) y
+                 where y.hora is null or y.hora !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$') x;
+        if n_hoje > 0 then
+          avisos := avisos || jsonb_build_object(
+            'titulo', format('🌙 Amanhã: %s item(ns) sem horário', n_hoje),
+            'corpo', lista || case when n_hoje > 4 then format(' e mais %s', n_hoje - 4) else '' end,
+            'url', '/#tarefas', 'etiqueta', 'vespera');
+        end if;
+      end if;
+    end if;
+
+    -- 4) Aviso próprio de cada tarefa/lembrete (campo "Avisar no iPhone"), até 20 min de atraso.
+    --    min:N = N min antes do horário (sem horário, antes das 9h) · dia:N = N dias antes, às 9h · em:AAAA-MM-DDTHH:MM
+    for i in
+      select * from agenda_itens_pendentes(u.user_id, hoje - 1, hoje + 3660) x where x.aviso is not null
+    loop
+      hora_ok := coalesce(i.hora ~ '^([01][0-9]|2[0-3]):[0-5][0-9]$', false);
+      -- Igual ao aviso automático de quem tem horário: não manda duas vezes.
+      continue when hora_ok and i.aviso = 'min:' || u.antecedencia;
+      momento := case
+        when i.aviso ~ '^min:(0|5|10|15|30|60|120)$' then
+          (i.data + case when hora_ok then i.hora::time else time '09:00' end) - make_interval(mins => substr(i.aviso, 5)::int)
+        when i.aviso ~ '^dia:[1-7]$' then (i.data - substr(i.aviso, 5)::int) + time '09:00'
+        when i.aviso ~ '^em:\d{4}-\d{2}-\d{2}T([01][0-9]|2[0-3]):[0-5][0-9]$' then to_timestamp(substr(i.aviso, 4), 'YYYY-MM-DD"T"HH24:MI')::timestamp
+      end;
+      continue when momento is null or agora < momento or agora > momento + interval '20 minutes';
+      insert into agenda_avisos_enviados (user_id, chave)
+        values (u.user_id, format('p:%s:%s:%s:%s', i.tabela, i.uid, i.data, i.aviso))
+        on conflict do nothing;
+      continue when not found;
+      rotulo := case i.tipo when 'prova' then 'Prova' when 'trabalho' then 'Trabalho' when 'projeto' then 'Projeto'
+                            when 'lembrete' then 'Lembrete' else 'Tarefa' end;
+      quando := case when i.data = hoje then 'hoje' when i.data = amanha then 'amanhã' else to_char(i.data, 'DD/MM') end
+                || case when hora_ok then ' às ' || i.hora else '' end;
+      avisos := avisos || jsonb_build_object(
+        'titulo', format('%s %s', case when i.tabela = 'lembrete' then '🔔' else '⏰' end, i.titulo),
+        'corpo', format('%s%s — %s', rotulo, coalesce(' · ' || i.onde, ''), quando),
+        'url', '/#tarefas', 'etiqueta', 'p-' || i.uid);
+    end loop;
+
+    -- 5) Aniversários: no dia, às 8h. 29/02 é lembrado em 28/02 nos anos que não são bissextos.
+    if agora >= hoje + time '08:00' and agora <= hoje + time '12:00' then
+      insert into agenda_avisos_enviados (user_id, chave) values (u.user_id, 'a:' || hoje) on conflict do nothing;
+      if found then
+        select count(*),
+               string_agg(r.dados->>'nome' || case when (r.dados->>'ano') ~ '^\d{4}$'
+                                                  then format(' (%s anos)', extract(year from hoje)::int - (r.dados->>'ano')::int)
+                                                  else '' end, ', ' order by r.dados->>'nome')
+          into n_hoje, lista
+          from agenda_registros r
+         where r.user_id = u.user_id and r.tabela = 'aniversario' and not r.excluido
+           and (r.dados->>'mes') ~ '^\d{1,2}$' and (r.dados->>'dia') ~ '^\d{1,2}$'
+           and (r.dados->>'mes')::int = extract(month from hoje)::int
+           and ((r.dados->>'dia')::int = extract(day from hoje)::int
+                or ((r.dados->>'mes')::int = 2 and (r.dados->>'dia')::int = 29
+                    and extract(day from hoje)::int = 28 and extract(month from hoje + 1)::int = 3));
+        if n_hoje > 0 then
+          avisos := avisos || jsonb_build_object(
+            'titulo', case when n_hoje = 1 then '🎂 Aniversário hoje' else format('🎂 %s aniversários hoje', n_hoje) end,
+            'corpo', lista, 'url', '/#agenda', 'etiqueta', 'aniversario');
         end if;
       end if;
     end if;

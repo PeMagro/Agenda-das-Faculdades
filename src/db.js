@@ -153,6 +153,17 @@ CREATE TABLE IF NOT EXISTS tarefa_avulsa (
 
 CREATE INDEX IF NOT EXISTS idx_tarefa_avulsa_data ON tarefa_avulsa(data);
 CREATE INDEX IF NOT EXISTS idx_tarefa_avulsa_nota ON tarefa_avulsa(nota_id);
+
+-- Aniversários: repetem todo ano (dia/mês). O ano é opcional (serve para mostrar a idade).
+CREATE TABLE IF NOT EXISTS aniversario (
+  id          INTEGER PRIMARY KEY,
+  nome        TEXT NOT NULL,
+  dia         INTEGER NOT NULL CHECK (dia BETWEEN 1 AND 31),
+  mes         INTEGER NOT NULL CHECK (mes BETWEEN 1 AND 12),
+  ano         INTEGER CHECK (ano IS NULL OR ano BETWEEN 1900 AND 2100),
+  observacao  TEXT,
+  criado_em   TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 `;
 
 const TIPOS = new Set(['tarefa', 'trabalho', 'prova']);
@@ -169,6 +180,10 @@ const RE_COR = /^#[0-9a-fA-F]{6}$/;
 const PRIORIDADES = new Set([1, 2, 3]); // P1 (mais alta) a P3; NULL = sem prioridade
 const REPETICOES = new Set(['diaria', 'dias_uteis', 'semanal', 'quinzenal', 'mensal']);
 const RE_DIAS_AULA = /^[0-6](,[0-6]){0,6}$/;
+// Aviso próprio de uma tarefa/lembrete (além dos automáticos), mandado para o iPhone:
+//  min:N = N minutos antes do horário (sem horário: antes das 9h do dia) · dia:N = N dias antes, às 9h
+//  em:AAAA-MM-DDTHH:MM = data e hora exatas. NULL = só os avisos automáticos.
+const RE_AVISO = /^(min:(0|5|10|15|30|60|120)|dia:[1-7]|em:\d{4}-\d{2}-\d{2}T\d{2}:\d{2})$/;
 // Tabelas de tarefa: prioridade, repetição e "gerada_de" (uid da tarefa que, ao ser concluída, criou esta).
 const TABELAS_TAREFA = ['atividade', 'tarefa_rice', 'tarefa_avulsa'];
 
@@ -216,8 +231,9 @@ function calcularMedia(avaliacoes, minima) {
 }
 
 // Tabelas que vão para a nuvem, na ordem em que podem ser criadas (pais antes dos filhos).
-// Chats com o Claude (agente, mensagem) ficam só no computador.
-const TABELAS_SYNC = ['faculdade', 'semestre', 'materia', 'projeto', 'rice', 'colecao', 'nota', 'atividade', 'lembrete', 'tarefa_rice', 'tarefa_avulsa'];
+// Chats com o Claude (agente, mensagem) também sincronizam: o celular manda mensagens e o PC responde
+// (mensagem.aguardando = 1 até o Claude Code deste computador responder; ver processarChatsPendentes em main.js).
+const TABELAS_SYNC = ['faculdade', 'semestre', 'materia', 'projeto', 'rice', 'colecao', 'nota', 'atividade', 'lembrete', 'tarefa_rice', 'tarefa_avulsa', 'agente', 'mensagem', 'aniversario'];
 // Colunas que apontam para outra tabela: na nuvem guardam o uid do pai em vez do id local.
 const FKS_SYNC = {
   semestre: { faculdade_id: 'faculdade' },
@@ -228,6 +244,7 @@ const FKS_SYNC = {
   lembrete: { faculdade_id: 'faculdade', materia_id: 'materia' },
   tarefa_rice: { rice_id: 'rice', nota_id: 'nota' },
   tarefa_avulsa: { nota_id: 'nota' },
+  mensagem: { agente_id: 'agente' },
 };
 
 function texto(valor, campo, { obrigatorio = true, max = 200 } = {}) {
@@ -265,6 +282,12 @@ function decimalOpcional(valor, campo, { min = 0, max = 1000 } = {}) {
   const n = Number(String(valor).replace(',', '.'));
   if (!Number.isFinite(n) || n < min || n > max) throw new Error(`${campo} inválido(a).`);
   return Math.round(n * 100) / 100;
+}
+
+function avisoOpcional(valor) {
+  const limpo = typeof valor === 'string' ? valor.trim() : '';
+  if (limpo && !RE_AVISO.test(limpo)) throw new Error('Aviso inválido.');
+  return limpo || null;
 }
 
 function horaOpcional(valor) {
@@ -358,6 +381,9 @@ class Banco {
   _migrar() {
     const colunas = this.db.prepare('PRAGMA table_info(mensagem)').all().map((c) => c.name);
     if (!colunas.includes('anexos')) this.db.exec('ALTER TABLE mensagem ADD COLUMN anexos TEXT');
+    // Mensagens mandadas pelo celular esperam o PC responder (aguardando = 1); se der erro, ele fica em "erro".
+    if (!colunas.includes('aguardando')) this.db.exec('ALTER TABLE mensagem ADD COLUMN aguardando INTEGER NOT NULL DEFAULT 0');
+    if (!colunas.includes('erro')) this.db.exec('ALTER TABLE mensagem ADD COLUMN erro TEXT');
 
     // Tarefas criadas a partir de uma nota guardam a nota de origem (painel "Tarefas desta nota").
     for (const tabela of ['atividade', 'tarefa_rice']) {
@@ -370,10 +396,10 @@ class Banco {
 
     // v1.3: prioridade, repetição, notas/pesos de avaliações, hora do lembrete, horário das aulas.
     const novas = {
-      atividade: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT', 'peso REAL', 'nota_obtida REAL'],
-      tarefa_rice: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT'],
-      tarefa_avulsa: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT'],
-      lembrete: ['hora TEXT'],
+      atividade: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT', 'peso REAL', 'nota_obtida REAL', 'aviso TEXT'],
+      tarefa_rice: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT', 'aviso TEXT'],
+      tarefa_avulsa: ['prioridade INTEGER', 'repetir TEXT', 'gerada_de TEXT', 'aviso TEXT'],
+      lembrete: ['hora TEXT', 'aviso TEXT'],
       materia: ['aula_dias TEXT', 'aula_inicio TEXT', 'aula_fim TEXT', 'media_minima REAL'],
     };
     for (const [tabela, defs] of Object.entries(novas)) {
@@ -677,7 +703,7 @@ class Banco {
     return linha;
   }
 
-  _validarAtividade({ materiaId, tipo, titulo, descricao, data, hora, prioridade: prio, repetir, peso, notaObtida }) {
+  _validarAtividade({ materiaId, tipo, titulo, descricao, data, hora, prioridade: prio, repetir, peso, notaObtida, aviso }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
     const tipoLimpo = emConjunto(tipo, TIPOS, 'Tipo');
     return {
@@ -692,16 +718,17 @@ class Banco {
       // Nota e peso só valem para provas e trabalhos (entram na média da matéria).
       peso: tipoLimpo === 'tarefa' ? null : decimalOpcional(peso, 'Peso', { min: 0.01, max: 100 }),
       notaObtida: tipoLimpo === 'tarefa' ? null : decimalOpcional(notaObtida, 'Nota'),
+      aviso: avisoOpcional(aviso),
     };
   }
 
   criarAtividade(dados) {
     const v = this._validarAtividade(dados);
     const { lastInsertRowid } = this.db
-      .prepare(`INSERT INTO atividade (materia_id, tipo, titulo, descricao, data, hora, nota_id, prioridade, repetir, peso, nota_obtida)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .prepare(`INSERT INTO atividade (materia_id, tipo, titulo, descricao, data, hora, nota_id, prioridade, repetir, peso, nota_obtida, aviso)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null,
-        v.prioridade, v.repetir, v.peso, v.notaObtida);
+        v.prioridade, v.repetir, v.peso, v.notaObtida, v.aviso);
     return Number(lastInsertRowid);
   }
 
@@ -709,8 +736,8 @@ class Banco {
     const v = this._validarAtividade(dados);
     this.db
       .prepare(`UPDATE atividade SET materia_id = ?, tipo = ?, titulo = ?, descricao = ?, data = ?, hora = ?,
-                prioridade = ?, repetir = ?, peso = ?, nota_obtida = ? WHERE id = ?`)
-      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, v.peso, v.notaObtida,
+                prioridade = ?, repetir = ?, peso = ?, nota_obtida = ?, aviso = ? WHERE id = ?`)
+      .run(v.materiaId, v.tipo, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, v.peso, v.notaObtida, v.aviso,
         inteiro(dados.id, 'Atividade'));
   }
 
@@ -737,7 +764,7 @@ class Banco {
       const data = proximaData(antes.data, antes.repetir);
       const pular = new Set(['id', 'uid', 'modificado_em', 'status', 'criada_em', 'gerada_de', 'nota_obtida']);
       const cols = Object.keys(antes).filter((c) => !pular.has(c));
-      const valores = cols.map((c) => (c === 'data' ? data : antes[c]));
+      const valores = cols.map((c) => (c === 'data' ? data : c === 'aviso' && String(antes.aviso ?? '').startsWith('em:') ? null : antes[c]));
       this.db.prepare(`INSERT INTO ${tabela} (${cols.join(', ')}, status, gerada_de) VALUES (${cols.map(() => '?').join(', ')}, 'pendente', ?)`)
         .run(...valores, antes.uid);
       return { proximaData: data };
@@ -780,7 +807,7 @@ class Banco {
     return linha;
   }
 
-  _validarTarefaAvulsa({ titulo, descricao, data, hora, notaId, prioridade: prio, repetir }) {
+  _validarTarefaAvulsa({ titulo, descricao, data, hora, notaId, prioridade: prio, repetir, aviso }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
     const nota = notaId ? inteiro(notaId, 'Nota') : null;
     if (nota && !this.db.prepare('SELECT 1 FROM nota WHERE id = ?').get(nota)) throw new Error('Nota não encontrada.');
@@ -792,21 +819,22 @@ class Banco {
       notaId: nota,
       prioridade: prioridade(prio),
       repetir: opcionalEm(repetir, REPETICOES, 'Repetição'),
+      aviso: avisoOpcional(aviso),
     };
   }
 
   criarTarefaAvulsa(dados) {
     const v = this._validarTarefaAvulsa(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO tarefa_avulsa (titulo, descricao, data, hora, nota_id, prioridade, repetir) VALUES (?, ?, ?, ?, ?, ?, ?)')
-      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir);
+      .prepare('INSERT INTO tarefa_avulsa (titulo, descricao, data, hora, nota_id, prioridade, repetir, aviso) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir, v.aviso);
     return Number(lastInsertRowid);
   }
 
   atualizarTarefaAvulsa(dados) {
     const v = this._validarTarefaAvulsa(dados);
-    this.db.prepare('UPDATE tarefa_avulsa SET titulo = ?, descricao = ?, data = ?, hora = ?, nota_id = ?, prioridade = ?, repetir = ? WHERE id = ?')
-      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir, inteiro(dados.id, 'Tarefa'));
+    this.db.prepare('UPDATE tarefa_avulsa SET titulo = ?, descricao = ?, data = ?, hora = ?, nota_id = ?, prioridade = ?, repetir = ?, aviso = ? WHERE id = ?')
+      .run(v.titulo, v.descricao, v.data, v.hora, v.notaId, v.prioridade, v.repetir, v.aviso, inteiro(dados.id, 'Tarefa'));
   }
 
   definirStatusTarefaAvulsa({ id, status }) {
@@ -868,7 +896,7 @@ class Banco {
     return linha;
   }
 
-  _validarLembrete({ faculdadeId, materiaId, titulo, descricao, data, hora }) {
+  _validarLembrete({ faculdadeId, materiaId, titulo, descricao, data, hora, aviso }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data inválida.');
     const fid = inteiro(faculdadeId, 'Faculdade');
     let mid = null;
@@ -886,22 +914,23 @@ class Banco {
       descricao: texto(descricao, 'Descrição', { obrigatorio: false, max: 5000 }),
       data,
       hora: horaOpcional(hora),
+      aviso: avisoOpcional(aviso),
     };
   }
 
   criarLembrete(dados) {
     const v = this._validarLembrete(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO lembrete (faculdade_id, materia_id, titulo, descricao, data, hora) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora);
+      .prepare('INSERT INTO lembrete (faculdade_id, materia_id, titulo, descricao, data, hora, aviso) VALUES (?, ?, ?, ?, ?, ?, ?)')
+      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora, v.aviso);
     return Number(lastInsertRowid);
   }
 
   atualizarLembrete(dados) {
     const v = this._validarLembrete(dados);
     this.db
-      .prepare('UPDATE lembrete SET faculdade_id = ?, materia_id = ?, titulo = ?, descricao = ?, data = ?, hora = ? WHERE id = ?')
-      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora, inteiro(dados.id, 'Lembrete'));
+      .prepare('UPDATE lembrete SET faculdade_id = ?, materia_id = ?, titulo = ?, descricao = ?, data = ?, hora = ?, aviso = ? WHERE id = ?')
+      .run(v.faculdadeId, v.materiaId, v.titulo, v.descricao, v.data, v.hora, v.aviso, inteiro(dados.id, 'Lembrete'));
   }
 
   definirStatusLembrete({ id, status }) {
@@ -1120,7 +1149,7 @@ class Banco {
     return linha;
   }
 
-  _validarTarefaRice({ riceId, titulo, descricao, data, hora, prioridade: prio, repetir }) {
+  _validarTarefaRice({ riceId, titulo, descricao, data, hora, prioridade: prio, repetir, aviso }) {
     if (!RE_DATA.test(data ?? '')) throw new Error('Data de entrega inválida.');
     return {
       riceId: inteiro(riceId, 'RICE'),
@@ -1130,22 +1159,23 @@ class Banco {
       hora: horaOpcional(hora),
       prioridade: prioridade(prio),
       repetir: opcionalEm(repetir, REPETICOES, 'Repetição'),
+      aviso: avisoOpcional(aviso),
     };
   }
 
   criarTarefaRice(dados) {
     const v = this._validarTarefaRice(dados);
     const { lastInsertRowid } = this.db
-      .prepare('INSERT INTO tarefa_rice (rice_id, titulo, descricao, data, hora, nota_id, prioridade, repetir) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null, v.prioridade, v.repetir);
+      .prepare('INSERT INTO tarefa_rice (rice_id, titulo, descricao, data, hora, nota_id, prioridade, repetir, aviso) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)')
+      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, dados.notaId ? inteiro(dados.notaId, 'Nota') : null, v.prioridade, v.repetir, v.aviso);
     return Number(lastInsertRowid);
   }
 
   atualizarTarefaRice(dados) {
     const v = this._validarTarefaRice(dados);
     this.db
-      .prepare('UPDATE tarefa_rice SET rice_id = ?, titulo = ?, descricao = ?, data = ?, hora = ?, prioridade = ?, repetir = ? WHERE id = ?')
-      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, inteiro(dados.id, 'Tarefa'));
+      .prepare('UPDATE tarefa_rice SET rice_id = ?, titulo = ?, descricao = ?, data = ?, hora = ?, prioridade = ?, repetir = ?, aviso = ? WHERE id = ?')
+      .run(v.riceId, v.titulo, v.descricao, v.data, v.hora, v.prioridade, v.repetir, v.aviso, inteiro(dados.id, 'Tarefa'));
   }
 
   definirStatusTarefaRice({ id, status }) {
@@ -1154,6 +1184,55 @@ class Banco {
 
   excluirTarefaRice(id) {
     this.db.prepare('DELETE FROM tarefa_rice WHERE id = ?').run(inteiro(id, 'Tarefa'));
+  }
+
+  // ---------- Aniversários ----------
+
+  listarAniversarios() {
+    return this.db.prepare('SELECT * FROM aniversario ORDER BY mes, dia, nome COLLATE NOCASE').all();
+  }
+
+  obterAniversario(id) {
+    const linha = this.db.prepare('SELECT * FROM aniversario WHERE id = ?').get(inteiro(id, 'Aniversário'));
+    if (!linha) throw new Error('Aniversário não encontrado.');
+    return linha;
+  }
+
+  _validarAniversario({ nome, dia, mes, ano, observacao }) {
+    const d = Number(dia);
+    const m = Number(mes);
+    if (!Number.isInteger(m) || m < 1 || m > 12) throw new Error('Mês inválido.');
+    // 29/02 é aceito (em anos que não são bissextos aparece em 28/02).
+    const maxDia = [31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][m - 1];
+    if (!Number.isInteger(d) || d < 1 || d > maxDia) throw new Error('Dia inválido para esse mês.');
+    const anoTxt = String(ano ?? '').trim();
+    const a = anoTxt ? Number(anoTxt) : null;
+    if (a !== null && (!Number.isInteger(a) || a < 1900 || a > new Date().getFullYear())) throw new Error('Ano de nascimento inválido.');
+    if (a !== null && d === 29 && m === 2 && !((a % 4 === 0 && a % 100 !== 0) || a % 400 === 0)) throw new Error('Esse ano não teve 29 de fevereiro.');
+    return {
+      nome: texto(nome, 'Nome', { max: 120 }),
+      dia: d,
+      mes: m,
+      ano: a,
+      observacao: texto(observacao, 'Observação', { obrigatorio: false, max: 1000 }),
+    };
+  }
+
+  criarAniversario(dados) {
+    const v = this._validarAniversario(dados);
+    const { lastInsertRowid } = this.db.prepare('INSERT INTO aniversario (nome, dia, mes, ano, observacao) VALUES (?, ?, ?, ?, ?)')
+      .run(v.nome, v.dia, v.mes, v.ano, v.observacao);
+    return Number(lastInsertRowid);
+  }
+
+  atualizarAniversario(dados) {
+    const v = this._validarAniversario(dados);
+    this.db.prepare('UPDATE aniversario SET nome = ?, dia = ?, mes = ?, ano = ?, observacao = ? WHERE id = ?')
+      .run(v.nome, v.dia, v.mes, v.ano, v.observacao, inteiro(dados.id, 'Aniversário'));
+  }
+
+  excluirAniversario(id) {
+    this.db.prepare('DELETE FROM aniversario WHERE id = ?').run(inteiro(id, 'Aniversário'));
   }
 
   // ---------- Notas ----------
@@ -1168,11 +1247,16 @@ class Banco {
     `).all();
   }
 
-  _validarColecao({ nome, emoji }) {
-    return {
+  _validarColecao({ nome, emoji }, id = null) {
+    const v = {
       nome: texto(nome, 'Nome da coleção', { max: 80 }),
       emoji: texto(emoji, 'Ícone', { obrigatorio: false, max: 16 }),
     };
+    const chave = v.nome.toLocaleLowerCase('pt-BR');
+    const repetida = this.db.prepare('SELECT id, nome FROM colecao').all()
+      .some((c) => c.id !== id && String(c.nome).trim().toLocaleLowerCase('pt-BR') === chave);
+    if (repetida) throw new Error('Já existe uma coleção com esse nome.');
+    return v;
   }
 
   criarColecao(dados) {
@@ -1182,7 +1266,7 @@ class Banco {
   }
 
   atualizarColecao({ id, ...dados }) {
-    const v = this._validarColecao(dados);
+    const v = this._validarColecao(dados, inteiro(id, 'Coleção'));
     this.db.prepare('UPDATE colecao SET nome = ?, emoji = ? WHERE id = ?').run(v.nome, v.emoji, inteiro(id, 'Coleção'));
   }
 
@@ -1566,6 +1650,25 @@ class Banco {
       .prepare('INSERT INTO mensagem (agente_id, papel, conteudo, anexos) VALUES (?, ?, ?, ?)')
       .run(inteiro(agenteId, 'Agente'), emConjunto(papel, PAPEIS, 'Papel'), corpo, anexos.length ? JSON.stringify(anexos) : null);
     return Number(lastInsertRowid);
+  }
+
+  // Mensagens do celular que ainda esperam resposta, mais antigas primeiro.
+  listarMensagensAguardando() {
+    return this.db.prepare(`
+      SELECT m.* FROM mensagem m JOIN agente a ON a.id = m.agente_id
+      WHERE m.aguardando = 1 AND m.papel = 'user' ORDER BY m.id`).all();
+  }
+
+  concluirMensagemAguardando({ id, erro = null }) {
+    this.db.prepare('UPDATE mensagem SET aguardando = 0, erro = ? WHERE id = ?')
+      .run(erro ? String(erro).slice(0, 600) : null, inteiro(id, 'Mensagem'));
+  }
+
+  // Histórico até uma mensagem (exclusive), para montar o contexto quando não há sessão do Claude Code.
+  listarMensagensAntesDe(agenteId, mensagemId) {
+    return this.db.prepare('SELECT * FROM mensagem WHERE agente_id = ? AND id < ? ORDER BY id')
+      .all(inteiro(agenteId, 'Agente'), inteiro(mensagemId, 'Mensagem'))
+      .map((m) => ({ ...m, anexos: m.anexos ? JSON.parse(m.anexos) : [] }));
   }
 
   limparMensagens(agenteId) {
